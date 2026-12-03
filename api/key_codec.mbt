@@ -297,9 +297,15 @@ fn parse_transferable(packets : Array[@packet.RawPacket]) -> ParsedKey raise {
               self_signature: s,
               revocation: None,
             }
-            // Last certification of the same User ID wins.
+            // The newest certification of a User ID wins (gpg semantics,
+            // B1.1): replaying an OLDER self-signature must not roll back
+            // key flags or expiry, so a late-arriving stale cert is
+            // ignored instead of overwriting the current one.
             match uid_index.get(uid) {
-              Some(i) => bindings[i] = cert
+              Some(i) =>
+                if certification_is_newer(s, bindings[i].self_signature) {
+                  bindings[i] = cert
+                }
               None => {
                 uid_index.set(uid, bindings.length())
                 bindings.push(cert)
@@ -586,5 +592,22 @@ pub fn PublicKey::from_armored(text : String) -> PublicKey raise {
     @armor.PrivateKey =>
       PrivateKey::from_bytes(block.data().exact_view()).to_public()
     _ => @error.fail("api: not a key armor block")
+  }
+}
+
+///|
+/// True when `candidate` supersedes `current` as the governing
+/// certification of one User ID (B1.1): the later creation time wins.
+/// A certification without a creation subpacket never supersedes one that
+/// carries it, and equal times keep the first-seen one, so a byte-for-byte
+/// duplicate cannot flip the choice.
+fn certification_is_newer(
+  candidate : @packet.SignaturePacket,
+  current : @packet.SignaturePacket,
+) -> Bool {
+  match (candidate.creation_time(), current.creation_time()) {
+    (Some(a), Some(b)) => a > b
+    (Some(_), None) => true
+    _ => false
   }
 }

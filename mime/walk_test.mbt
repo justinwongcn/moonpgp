@@ -166,3 +166,21 @@ test "signed part raw span excludes boundary crlf" {
   assert_true(raw.has_prefix("Content-Type: text/plain\r\n\r\nsigned body"))
   assert_false(raw.has_suffix("\r\n"))
 }
+
+///|
+/// B1.2: a multipart body that opens a part every five bytes used to build
+/// one node per delimiter, each keeping two full-span copies. The session
+/// budget must reject the flood instead of growing without bound.
+test "a delimiter flood is stopped by the part budget" {
+  let sb = StringBuilder::new()
+  sb.write_string("Content-Type: multipart/mixed; boundary=\"a\"\r\n\r\n")
+  for i in 0..<120_000 {
+    sb.write_string("--a\r\n")
+  }
+  sb.write_string("--a--\r\n")
+  assert_true(
+    raises_bool(fn() raise {
+      ignore(@mime.parse_mime_tree(@primitives.utf8_bytes(sb.to_string())))
+    }),
+  )
+}

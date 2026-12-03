@@ -1,4 +1,6 @@
 .DS_Store
+# ---- macOS AppleDouble 附带文件（随目录从 macOS 拷贝而来，永远不是源码）----
+._*
 _build/
 target/
 target

@@ -6,12 +6,22 @@ runs:
   steps:
     - name: Install MoonBit
       shell: bash
+      env:
+        # Pin the installer script itself: the old step piped the network
+        # straight into bash, so any upstream edit (or MITM) executed here.
+        # Bump this hash deliberately when the installer changes.
+        MOONBIT_INSTALL_SHA256: 46495f8cdc0050f79b6cb195d66478d101cb3601d68506568fbe377fcdf2a9fe
       run: |
-        curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+        set -euo pipefail
+        script="$(mktemp)"
+        trap 'rm -f "$script"' EXIT
+        curl -fsSL https://cli.moonbitlang.com/install/unix.sh -o "$script"
+        echo "${MOONBIT_INSTALL_SHA256}  ${script}" | sha256sum -c -
+        bash "$script"
         echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
 
     - name: Cache the mooncakes registry
-      uses: actions/cache@v4
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: ~/.moon/registry
         key: moon-registry-${{ runner.os }}-${{ hashFiles('moon.mod') }}

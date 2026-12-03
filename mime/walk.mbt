@@ -2,6 +2,25 @@
 let max_mime_depth : Int32 = 20
 
 ///|
+/// Session budget for one `parse_mime_tree` call (B1.2). A multipart body
+/// can open a new part every four bytes (`--a\n`), and every node keeps its
+/// own span twice (`raw` + `body_raw`), so without a cap a 64 MiB mail
+/// became millions of nodes and gigabytes of RSS — before any decryption.
+priv struct MimeBudget {
+  mut parts : Int32
+  mut bytes : Int64
+}
+
+///|
+/// 100k parts and 256 MiB of spanned part bytes per parse: four times the
+/// 64 MiB IMAP literal ceiling, which leaves room for the 20-level nesting
+/// the depth guard already allows.
+let max_mime_parts : Int32 = 100_000
+
+///|
+let max_mime_bytes : Int64 = 268_435_456L
+
+///|
 /// One node of the MIME tree. `raw` holds the exact transmitted bytes of
 /// the whole part (headers + blank line + body, original line endings) —
 /// multipart/signed signatures cover headers plus body (RFC 1847), so
@@ -33,13 +52,26 @@ pub fn MimePart::is_multipart(self : MimePart) -> Bool {
 ///|
 /// Parse a full MIME message (or one part) into a tree.
 pub fn parse_mime_tree(data : Bytes) -> MimePart raise {
-  parse_part(data.exact_view(), 0)
+  parse_part(data.exact_view(), 0, MimeBudget::{ parts: 0, bytes: 0L, })
 }
 
 ///|
-fn parse_part(data : BytesView, depth : Int32) -> MimePart raise {
+fn parse_part(
+  data : BytesView,
+  depth : Int32,
+  budget : MimeBudget,
+) -> MimePart raise {
   guard depth <= max_mime_depth else {
     @error.malformed("mime: nesting too deep")
+  }
+  // Charge this part before allocating anything for it (B1.2).
+  budget.parts = budget.parts + 1
+  budget.bytes = budget.bytes + data.length().to_int64()
+  guard budget.parts <= max_mime_parts else {
+    @error.malformed("mime: more than \{max_mime_parts} parts")
+  }
+  guard budget.bytes <= max_mime_bytes else {
+    @error.malformed("mime: part spans exceed the session budget")
   }
   let (header_end, body_start) = split_headers_body(data)
   let header_text = @utf8.decode_lossy(data[0:header_end])
@@ -64,7 +96,7 @@ fn parse_part(data : BytesView, depth : Int32) -> MimePart raise {
       // An empty boundary would degenerate the delimiter to "--".
       Some(boundary) if boundary != "" =>
         for child in split_multipart_bytes(body_raw.exact_view(), boundary) {
-          parts.push(parse_part(child, depth + 1))
+          parts.push(parse_part(child, depth + 1, budget))
         }
       _ => @error.malformed("mime: multipart without boundary")
     }
@@ -274,6 +306,12 @@ fn split_multipart_bytes(
   let mut child_start : Int32? = None
   let mut finished = false
   while !finished {
+    // Bound the span array itself, not only the parsed nodes (B1.2): a
+    // delimiter line costs five bytes, so an uncapped split would
+    // materialise one BytesView per delimiter before parse_part ever runs.
+    guard parts.length() < max_mime_parts else {
+      @error.malformed("mime: more than \{max_mime_parts} parts")
+    }
     match next_line(body, pos) {
       None => finished = true
       Some((cs, ce, np)) => {

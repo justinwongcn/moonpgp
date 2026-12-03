@@ -11,6 +11,30 @@ a released version when that version is published to mooncakes.io.
 
 ### Fixed
 
+- A replayed, older self-certification can no longer roll back a key's
+  expiry, flags, or features: import keeps the **newest** certification
+  per User ID (ordered by creation time; timestamp-less duplicates keep
+  the first seen) instead of the last one in the file, and
+  `self_signature()` reports the Primary User ID's binding rather than
+  whichever UID came first. This is a behaviour change — a certificate
+  carrying several self-signatures for one UID now resolves to the
+  newest, matching gpg, and the previous last-wins rule is superseded.
+- MIME parsing is bounded per message: 100k parts and 256 MiB of spanned
+  part bytes, charged before a node is built and inside the multipart
+  splitter itself. A body that opened a part every five bytes used to
+  materialise millions of nodes — each keeping two full-span copies —
+  during the pre-decryption parse, with no key required.
+- The release workflow no longer hands a write token to the job that
+  runs third-party code: `permissions` is `contents: read` at workflow
+  level with write only on the publish job, checkouts stop persisting
+  credentials, and the tag push authenticates for that single step. The
+  toolchain installer is downloaded and checked against a pinned SHA-256
+  instead of being piped into `bash`, and the `actions/*` steps are
+  pinned to commit SHAs.
+- `Cast5State::wipe()` no longer aborts on its first call: the scheduled
+  words (`km`, 32 entries) and the rotation words (`kr`, 16) are cleared
+  against their own lengths instead of sharing one loop bound.
+
 - BZip2 bit-reader crash: the limit comparison `pos + n <= length * 8`
   ran in Int32, so a Compressed packet of ~256 MB wrapped the guard into
   passing and the read aborted the process out of bounds (reproduced by

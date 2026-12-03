@@ -113,14 +113,7 @@ fn primary_user_id_of(bindings : Array[UserIdBinding]) -> String {
 /// two exists, so this never aborts on a key obtained through
 /// `from_bytes`/`from_armored`/`generate_*`.
 pub fn PrivateKey::self_signature(self : PrivateKey) -> @packet.SignaturePacket {
-  match self.user_ids {
-    [first, ..] => first.self_signature
-    [] =>
-      match self.direct_signature {
-        Some(d) => d
-        None => abort("api: key has no self-signature")
-      }
-  }
+  key_level_self_signature(self.user_ids, self.direct_signature)
 }
 
 ///|
@@ -149,14 +142,7 @@ pub fn PublicKey::user_id(self : PublicKey) -> String {
 /// two exists, so this never aborts on a key obtained through
 /// `from_bytes`/`from_armored`/`generate_*`.
 pub fn PublicKey::self_signature(self : PublicKey) -> @packet.SignaturePacket {
-  match self.user_ids {
-    [first, ..] => first.self_signature
-    [] =>
-      match self.direct_signature {
-        Some(d) => d
-        None => abort("api: key has no self-signature")
-      }
-  }
+  key_level_self_signature(self.user_ids, self.direct_signature)
 }
 
 ///|
@@ -214,3 +200,28 @@ pub extend SubkeyCert with @moonbitlang/core/debug.Debug::{to_repr}
 
 ///|
 pub extend SecretSubkeyCert with @moonbitlang/core/debug.Debug::{to_repr}
+
+///|
+/// The binding that governs key-level parameters (B1.1): the Primary User
+/// ID's certification — the same binding `user_id` reports — so `user_id`
+/// and `self_signature` can never describe different User IDs. Falls back
+/// to the first certification, then to the Direct Key signature of a bare
+/// v6 key.
+fn key_level_self_signature(
+  bindings : Array[UserIdBinding],
+  direct : @packet.SignaturePacket?,
+) -> @packet.SignaturePacket {
+  if bindings.length() > 0 {
+    let want = primary_user_id_of(bindings)
+    for b in bindings {
+      if b.user_id == want {
+        return b.self_signature
+      }
+    }
+    return bindings[0].self_signature
+  }
+  match direct {
+    Some(d) => d
+    None => abort("api: key has no self-signature")
+  }
+}

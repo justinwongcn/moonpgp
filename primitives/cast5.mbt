@@ -330,8 +330,13 @@ impl BlockCipher for Cast5State with fn decrypt_block(self, block) -> Bytes {
 
 ///|
 impl BlockCipher for Cast5State with fn wipe(self) -> Unit {
+  // km holds 32 words while kr holds only 16 (RFC 2144 §2.4: Kmi = Ki,
+  // Kri = K16+i), so each array is cleared against its own length. A
+  // single loop over km used to write kr out of bounds from i = 16.
   for i in 0..<self.km.length() {
     self.km[i] = 0U
+  }
+  for i in 0..<self.kr.length() {
     self.kr[i] = 0U
   }
 }

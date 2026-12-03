@@ -375,12 +375,13 @@ test "import parse survives 50k same-uid certifications linearly (F5)" {
       @primitives.utf8_bytes("F5 <f5@example.net>").exact_view(),
     ).exact_view(),
   )
-  // Minimal 10-octet v4 certification shells; only the fast_hash varies
-  // so the last-wins winner is identifiable. The old full-scan made
-  // this O(N²) before any cryptographic verification ran.
-  let mut last_fast = 0
+  // Minimal 10-octet v4 certification shells with no hashed subpackets at
+  // all, so none of them carries a creation time. The old full-scan made
+  // this O(N²) before any cryptographic verification ran; B1.1 resolves a
+  // duplicate by creation time, and timestamp-less certifications keep
+  // the first-seen one.
   for i in 0..<50000 {
-    last_fast = i & 0xFFFF
+    let last_fast = i & 0xFFFF
     let sig_body = Bytes::from_array([
       0x04,
       0x10,
@@ -408,7 +409,8 @@ test "import parse survives 50k same-uid certifications linearly (F5)" {
     @packet.parse_packets(w.to_bytes().exact_view()),
   )
   assert_eq(parsed.user_ids.length(), 1)
-  assert_eq(parsed.user_ids[0].self_signature.fast_hash(), last_fast)
+  // i = 0 is the first-seen certification, so its fast hash is 0.
+  assert_eq(parsed.user_ids[0].self_signature.fast_hash(), 0)
 }
 
 ///|
@@ -586,4 +588,51 @@ test "decrypt_and_verify tolerates a failing first key (F14)" {
   let poisoned = @armor.Message.encode(w.to_bytes().exact_view())
   let (plain, _) = decrypt_and_verify(poisoned, [decoy, target], None)
   assert_eq(plain, @primitives.utf8_bytes("hello"))
+}
+
+///|
+/// B1.1: replaying a validly signed but OLDER self-certification must not
+/// roll back the key's expiry. Before the fix the last certification won
+/// unconditionally, so appending a stale signature made an expiring key
+/// look immortal while still verifying cryptographically.
+test "an appended older self-signature cannot roll back the expiry (B1.1)" {
+  let key = generate_ed25519_key("B11 <b11@example.net>")
+  let uid = key.user_id()
+  let current = key.set_expiry(3600)
+  let cur_sig = current.self_signature()
+  let cur_created = match cur_sig.creation_time() {
+    Some(t) => t
+    None => abort("test: re-issued certification has no creation time")
+  }
+  // Same key, same User ID, no expiry at all, validly signed — one second
+  // older than the certification it tries to replace.
+  let older = resign_sig_with_expiry(
+    cur_sig,
+    current.primary,
+    0,
+    cur_created - 1,
+    s => hash_certification(s, current.primary.public, uid),
+  )
+  let w = @packet.Writer::new()
+  w.bytes(
+    @packet.serialize_packet(
+      @packet.SecretKey,
+      current.primary.to_body().exact_view(),
+    ).exact_view(),
+  )
+  w.bytes(
+    @packet.serialize_packet(
+      @packet.UserId,
+      @primitives.utf8_bytes(uid).exact_view(),
+    ).exact_view(),
+  )
+  w.bytes(
+    @packet.serialize_packet(@packet.Signature, cur_sig.to_body().exact_view()).exact_view(),
+  )
+  w.bytes(
+    @packet.serialize_packet(@packet.Signature, older.to_body().exact_view()).exact_view(),
+  )
+  let parsed = PrivateKey::from_bytes(w.to_bytes().exact_view())
+  assert_eq(parsed.self_signature().creation_time(), Some(cur_created))
+  assert_true(parsed.is_expired(cur_created.to_int64() + 3601))
 }

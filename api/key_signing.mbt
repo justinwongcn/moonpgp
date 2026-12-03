@@ -1,4 +1,35 @@
 ///|
+/// Algorithm-purpose truth table (B2.2). `is_rsa()` only identifies the
+/// RSA family; it does not say whether a particular RSA variant may
+/// encrypt or sign. Keep this version-aware because the wire parser and
+/// the generation paths support different v4/v6 algorithm sets.
+fn public_key_allows_encrypt(p : @packet.PublicKeyPacket) -> Bool {
+  match (p.version(), p.algo()) {
+    (4, @packet.RsaEncryptOrSign | @packet.RsaEncryptOnly | @packet.Ecdh) =>
+      true
+    (6, @packet.RsaEncryptOrSign | @packet.RsaEncryptOnly | @packet.X25519) =>
+      true
+    _ => false
+  }
+}
+
+///|
+fn public_key_allows_sign(p : @packet.PublicKeyPacket) -> Bool {
+  match (p.version(), p.algo()) {
+    (
+      4,
+      @packet.RsaEncryptOrSign
+      | @packet.RsaSignOnly
+      | @packet.EdDsaLegacy
+      | @packet.Ed25519,
+    ) => true
+    (6, @packet.RsaEncryptOrSign | @packet.RsaSignOnly | @packet.Ed25519) =>
+      true
+    _ => false
+  }
+}
+
+///|
 /// RSA MPI helpers: extract n/e/d/p/q/u as BigInts.
 fn rsa_public_parts(p : @packet.PublicKeyPacket) -> (BigInt, BigInt) raise {
   let params = p.params()
@@ -149,6 +180,9 @@ fn sign_digest_with_key(
   hash : @primitives.HashId,
   digest : BytesView,
 ) -> Array[Bytes] raise {
+  guard public_key_allows_sign(secret_packet.public) else {
+    @error.fail("api: key algorithm cannot sign")
+  }
   match secret_packet.public.algo() {
     @packet.EdDsaLegacy => {
       let ed = eddsa_secret_parts(secret_packet)
@@ -174,6 +208,9 @@ fn verify_sig_material(
   digest : BytesView,
   sig_params : Array[Bytes],
 ) -> Bool raise {
+  if !public_key_allows_sign(pub_packet) {
+    return false
+  }
   match pub_packet.algo() {
     @packet.EdDsaLegacy => {
       guard sig_params.length() == 2 else { return false }

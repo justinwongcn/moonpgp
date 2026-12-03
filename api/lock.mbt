@@ -63,6 +63,13 @@ fn unlock_secret_key(
   let s2k = (@s2k.parse(key.s2k_spec.exact_view()) catch {
       _ => @error.fail("api: bad S2K in locked key")
     }).0
+  if key.public.version() >= 6 {
+    guard !s2k.uses_weak_hash() else {
+      @error.malformed(
+        "api: v6 secret key uses a weak S2K hash (RFC 9580 §9.5)",
+      )
+    }
+  }
   let pass = @primitives.utf8_bytes(passphrase)
   if key.s2k_usage == 253 {
     // RFC 9580 §5.5.3: the S2K key is stretched with HKDF-SHA256 (empty

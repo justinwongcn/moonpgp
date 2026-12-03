@@ -306,3 +306,90 @@ test "N9: sign_and_encrypt honors file_name" {
     )
   }
 }
+
+///|
+/// B2.4: cross-certification proves a subkey accepts its primary key; it
+/// does not grant signing capability. A binding with only encryption
+/// flags must not verify document signatures even when the embedded
+/// PrimaryKeyBinding is cryptographically valid.
+test "B2.4: cross-certification does not grant signing capability" {
+  let base = generate_ed25519_key("B24 <b24@example.com>")
+  let created = base.primary.public.creation_time
+  let sub = build_eddsa_secret_key_packet(@primitives.random_bytes(32), created)
+  let enc_binding0 = make_binding_signature(
+    base.primary,
+    base.primary.public,
+    sub.public,
+    created,
+    key_flags=0x0C,
+  )
+  let cross = make_primary_key_binding(
+    sub,
+    base.primary.public,
+    sub.public,
+    created,
+  )
+  let enc_binding : @packet.SignaturePacket = {
+    ..enc_binding0,
+    unhashed_subpackets: [
+      ..enc_binding0.unhashed_subpackets,
+      {
+        critical: false,
+        sub_type: @packet.SIGSUB_EMBEDDED_SIGNATURE,
+        body: cross.to_body(),
+      },
+    ],
+  }
+  // Prove the failure is not a broken binding or missing cross-cert.
+  assert_true(
+    verify_key_signature(enc_binding, base.primary.public, sub.public),
+  )
+  assert_true(
+    subkey_cross_certified(enc_binding, base.primary.public, sub.public),
+  )
+  let key : PrivateKey = {
+    ..base,
+    subkeys: [
+      SecretSubkeyCert::{ secret: sub, binding: enc_binding, revocation: None, },
+    ],
+  }
+  let data = @primitives.utf8_bytes("payload")
+  let sig = subkey_document_sig(sub, data.exact_view())
+  assert_eq(
+    verify_signature_packet(sig, data.exact_view(), key.to_public()),
+    Failed,
+  )
+}
+
+///|
+/// B2.4: the primary key's own certification must also permit document
+/// signatures. A certify-only primary is not a document signer.
+test "B2.4: cert-only primary cannot verify document signatures" {
+  let key = generate_ed25519_key("B24p <b24p@example.com>")
+  let created = key.primary.public.creation_time
+  let cert_only = make_self_signature(
+    key.primary,
+    key.primary.public,
+    key.user_id(),
+    created,
+    key_flags=0x01,
+  )
+  let pubkey : PublicKey = {
+    ..key.to_public(),
+    user_ids: [
+      UserIdBinding::{
+        user_id: key.user_id(),
+        self_signature: cert_only,
+        revocation: None,
+      },
+    ],
+  }
+  let data = @primitives.utf8_bytes("payload")
+  let sig = make_document_signature(
+    key.primary,
+    data.exact_view(),
+    @packet.BinaryDocument,
+    created~,
+  )
+  assert_eq(verify_signature_packet(sig, data.exact_view(), pubkey), Failed)
+}

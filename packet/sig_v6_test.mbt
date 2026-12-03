@@ -55,3 +55,64 @@ test "a v6 signature rejects Ed25519Legacy and a wrong Ed25519 length" {
     }
   }
 }
+
+///|
+/// B2.3: v6 signer identity comes only from the authenticated Issuer
+/// Fingerprint. An Issuer Key ID in either area is forbidden, and an
+/// unhashed fingerprint is not a substitute.
+test "v6 issuer key id ignores unauthenticated issuer subpackets" {
+  let fp = Bytes::from_array([6]).add(Bytes::make(32, b'\x11'))
+  let base : @packet.SignaturePacket = {
+    version: 6,
+    sig_type: @packet.BinaryDocument,
+    pub_algo: @packet.Ed25519,
+    hash_algo: @primitives.Sha256.number(),
+    hashed_subpackets: [
+      {
+        critical: false,
+        sub_type: @packet.SIGSUB_ISSUER_FINGERPRINT,
+        body: fp,
+      },
+    ],
+    unhashed_subpackets: [
+      {
+        critical: false,
+        sub_type: @packet.SIGSUB_ISSUER_KEY_ID,
+        body: @primitives.from_hex("0011223344556677"),
+      },
+    ],
+    raw_hashed_area: Bytes::make(0, b'\x00'),
+    fast_hash: 0,
+    salt: Bytes::make(16, b'\x22'),
+    sig_params: [],
+  }
+  assert_eq(base.issuer_key_id(), Some(fp[1:9].to_owned()))
+  let no_hashed : @packet.SignaturePacket = {
+    ..base,
+    hashed_subpackets: [],
+    unhashed_subpackets: [
+      {
+        critical: false,
+        sub_type: @packet.SIGSUB_ISSUER_FINGERPRINT,
+        body: fp,
+      },
+      {
+        critical: false,
+        sub_type: @packet.SIGSUB_ISSUER_KEY_ID,
+        body: @primitives.from_hex("0011223344556677"),
+      },
+    ],
+  }
+  assert_true(no_hashed.issuer_key_id() is None)
+  let ragged : @packet.SignaturePacket = {
+    ..base,
+    hashed_subpackets: [
+      {
+        critical: false,
+        sub_type: @packet.SIGSUB_ISSUER_FINGERPRINT,
+        body: Bytes::make(32, b'\x06'),
+      },
+    ],
+  }
+  assert_true(ragged.issuer_key_id() is None)
+}

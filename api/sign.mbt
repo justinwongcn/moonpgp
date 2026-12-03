@@ -102,11 +102,12 @@ fn signing_packet(key : PrivateKey) -> @packet.SecretKeyPacket raise {
   guard !pub_half.is_expired(now) else {
     @error.fail("api: refusing to sign with an expired primary key")
   }
-  let primary_may_sign = match governing_flags(Some(key.self_signature())) {
-    Some(f) => (f & FLAG_SIGN) != 0
-    // Absent key flags mean "assume every capability" (the legacy rule).
-    None => true
-  }
+  let primary_may_sign = public_key_allows_sign(key.primary.public) &&
+    (match governing_flags(Some(key.self_signature())) {
+      Some(f) => (f & FLAG_SIGN) != 0
+      // Absent key flags mean "assume every capability" (the legacy rule).
+      None => true
+    })
   if primary_may_sign {
     return key.primary
   }
@@ -118,6 +119,7 @@ fn signing_packet(key : PrivateKey) -> @packet.SecretKeyPacket raise {
         c.secret.public,
         now,
       ) &&
+      public_key_allows_sign(c.secret.public) &&
       component_usable(c.secret.public, Some(c.binding), FLAG_SIGN, now) &&
       subkey_cross_certified(c.binding, key.primary.public, c.secret.public) {
       chosen = Some(c.secret)
@@ -604,6 +606,9 @@ fn verify_signature_packet(
   // `comp` carries the matched subkey's own binding/revocation into the
   // lifecycle gate.
   let issuer = sig.issuer_key_id()
+  if sig.version() >= 6 && issuer is None {
+    return Failed
+  }
   let primary_id = verifier.primary.key_id()
   let signer : (@packet.PublicKeyPacket, SubkeyCert?)? = match issuer {
     Some(id) =>
@@ -740,6 +745,17 @@ fn lifecycle_status(
   }
   if sig_expired_at(sig, now) {
     return Expired
+  }
+  // B2.4: cryptographic validity and cross-certification do not grant a
+  // capability. The component that actually issued this document
+  // signature must itself be allowed to sign.
+  let governing = match comp {
+    Some(c) => c.binding
+    None => verifier.self_signature()
+  }
+  match governing_flags(Some(governing)) {
+    Some(f) if (f & FLAG_SIGN) == 0 => return Failed
+    _ => ()
   }
   Ok
 }

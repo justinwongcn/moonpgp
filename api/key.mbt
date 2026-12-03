@@ -153,16 +153,18 @@ pub fn PublicKey::self_signature(self : PublicKey) -> @packet.SignaturePacket {
 pub fn PublicKey::encryption_key(self : PublicKey) -> @packet.PublicKeyPacket? {
   let mut chosen : @packet.PublicKeyPacket? = None
   for c in self.subkeys {
-    match governing_flags(Some(c.binding)) {
-      Some(f) => if (f & FLAG_ENCRYPT) != 0 { chosen = Some(c.key) }
-      None => chosen = Some(c.key)
+    if public_key_allows_encrypt(c.key) {
+      match governing_flags(Some(c.binding)) {
+        Some(f) => if (f & FLAG_ENCRYPT) != 0 { chosen = Some(c.key) }
+        None => chosen = Some(c.key)
+      }
     }
   }
   match chosen {
     Some(k) => return Some(k)
     None => ()
   }
-  if self.primary.algo().is_rsa() {
+  if self.primary.algo().is_rsa() && public_key_allows_encrypt(self.primary) {
     Some(self.primary)
   } else {
     None

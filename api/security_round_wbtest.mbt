@@ -375,34 +375,32 @@ test "import parse survives 50k same-uid certifications linearly (F5)" {
       @primitives.utf8_bytes("F5 <f5@example.net>").exact_view(),
     ).exact_view(),
   )
-  // Minimal 10-octet v4 certification shells with no hashed subpackets at
-  // all, so none of them carries a creation time. The old full-scan made
-  // this O(N²) before any cryptographic verification ran; B1.1 resolves a
-  // duplicate by creation time, and timestamp-less certifications keep
-  // the first-seen one.
+  // Minimal v4 certification shells with no hashed subpackets, so none
+  // carries a creation time. Each carries the primary key's Issuer Key ID
+  // in the unhashed area: B2.1 ignores third-party certifications, and the
+  // 50k path must still exercise the primary-certificate candidate logic.
+  let issuer = key.primary.public.key_id()
   for i in 0..<50000 {
     let last_fast = i & 0xFFFF
-    let sig_body = Bytes::from_array([
-      0x04,
-      0x10,
-      22,
-      8,
-      0,
-      0,
-      0,
-      0,
-      ((last_fast >> 8) & 0xFF).to_byte(),
-      (last_fast & 0xFF).to_byte(),
-      // EdDsaLegacy signature material: two 8-bit MPIs of one octet.
-      0x00,
-      0x08,
-      0x01,
-      0x00,
-      0x08,
-      0x01,
-    ])
+    let sig_w = @packet.Writer::new()
+    sig_w.u8(0x04)
+    sig_w.u8(0x10)
+    sig_w.u8(22)
+    sig_w.u8(8)
+    sig_w.u16(0)
+    // One subpacket: length(1) || type(1) || 8-octet key id.
+    sig_w.u16(10)
+    sig_w.u8(9)
+    sig_w.u8(@packet.SIGSUB_ISSUER_KEY_ID)
+    sig_w.bytes(issuer.exact_view())
+    sig_w.u16(last_fast)
+    // EdDsaLegacy signature material: two 8-bit MPIs of one octet.
+    sig_w.u16(8)
+    sig_w.u8(1)
+    sig_w.u16(8)
+    sig_w.u8(1)
     w.bytes(
-      @packet.serialize_packet(@packet.Signature, sig_body.exact_view()).exact_view(),
+      @packet.serialize_packet(@packet.Signature, sig_w.to_bytes().exact_view()).exact_view(),
     )
   }
   let parsed = parse_transferable(
@@ -635,4 +633,70 @@ test "an appended older self-signature cannot roll back the expiry (B1.1)" {
   let parsed = PrivateKey::from_bytes(w.to_bytes().exact_view())
   assert_eq(parsed.self_signature().creation_time(), Some(cur_created))
   assert_true(parsed.is_expired(cur_created.to_int64() + 3601))
+}
+
+///|
+/// B2.1: a certification made by somebody else is not a self-signature.
+/// It used to overwrite the real certification when newer, then failed
+/// import-wide validation against the target primary key. The foreign
+/// certification must be ignored instead.
+test "B2.1: a newer third-party certification is ignored on import" {
+  let target = generate_ed25519_key("Target <target@example.com>")
+  let signer = generate_ed25519_key("Signer <signer@example.com>")
+  let uid = target.user_id()
+  let base_created = match target.self_signature().creation_time() {
+    Some(t) => t
+    None => abort("test: target certification has no creation time")
+  }
+  let foreign : @packet.SignaturePacket = {
+    version: target.primary.public.version(),
+    sig_type: @packet.PositiveCertification,
+    pub_algo: signer.primary.public.algo(),
+    hash_algo: @primitives.Sha256.number(),
+    hashed_subpackets: [creation_subpacket(base_created + 100)],
+    unhashed_subpackets: [
+      {
+        critical: false,
+        sub_type: @packet.SIGSUB_ISSUER_KEY_ID,
+        body: signer.primary.public.key_id(),
+      },
+    ],
+    raw_hashed_area: Bytes::make(0, b'\x00'),
+    fast_hash: 0,
+    salt: Bytes::make(0, b'\x00'),
+    sig_params: [],
+  }
+  // Valid certification of the target UID, but signed by the other key.
+  let digest = hash_certification(foreign, target.primary.public, uid)
+  let foreign = finish_signature(
+    foreign,
+    signer.primary,
+    @primitives.Sha256,
+    digest.exact_view(),
+  )
+  let w = @packet.Writer::new()
+  w.bytes(
+    @packet.serialize_packet(
+      @packet.PublicKey,
+      target.primary.public.to_body().exact_view(),
+    ).exact_view(),
+  )
+  w.bytes(
+    @packet.serialize_packet(
+      @packet.UserId,
+      @primitives.utf8_bytes(uid).exact_view(),
+    ).exact_view(),
+  )
+  w.bytes(
+    @packet.serialize_packet(
+      @packet.Signature,
+      target.self_signature().to_body().exact_view(),
+    ).exact_view(),
+  )
+  w.bytes(
+    @packet.serialize_packet(@packet.Signature, foreign.to_body().exact_view()).exact_view(),
+  )
+  let imported = PublicKey::from_bytes(w.to_bytes().exact_view())
+  assert_eq(imported.user_ids.length(), 1)
+  assert_eq(imported.self_signature().creation_time(), Some(base_created))
 }

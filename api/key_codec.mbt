@@ -284,6 +284,19 @@ fn parse_transferable(packets : Array[@packet.RawPacket]) -> ParsedKey raise {
           | @packet.GenericCertification
           | @packet.PersonaCertification
           | @packet.CasualCertification => {
+            // B2.1: a transferable key may carry certifications made by
+            // other people. They are not self-signatures: letting one
+            // overwrite the real certification made the whole import
+            // fail when it was validated against the primary key. Filter
+            // them out before the pending-UID check so an unrelated
+            // certification is simply ignored.
+            let self_candidate = match primary_pub {
+              Some(primary) => certification_claims_primary(s, primary)
+              None => false
+            }
+            if !self_candidate {
+              continue
+            }
             let uid = match pending_uid {
               Some(u) => u
               // A certification before any User ID cannot be bound to
@@ -592,6 +605,42 @@ pub fn PublicKey::from_armored(text : String) -> PublicKey raise {
     @armor.PrivateKey =>
       PrivateKey::from_bytes(block.data().exact_view()).to_public()
     _ => @error.fail("api: not a key armor block")
+  }
+}
+
+///|
+/// True when a certification claims to have been issued by the primary
+/// key itself (B2.1). This is only a candidate filter: the surviving
+/// self-signature is still cryptographically verified by
+/// `validate_key_signatures`. v6 never falls back to the unauthenticated
+/// Issuer Key ID; it requires the certified Issuer Fingerprint.
+fn certification_claims_primary(
+  sig : @packet.SignaturePacket,
+  primary : @packet.PublicKeyPacket,
+) -> Bool raise {
+  if sig.version() != primary.version() {
+    return false
+  }
+  match
+    @packet.find_subpacket(
+      sig.hashed_subpackets,
+      @packet.SIGSUB_ISSUER_FINGERPRINT,
+    ) {
+    Some(fp) => {
+      let expected = primary.fingerprint()
+      fp.length() == expected.length() + 1 &&
+      fp[0].to_int() == primary.version() &&
+      fp[1:fp.length()].to_owned().equal(expected)
+    }
+    None =>
+      if primary.version() == 4 {
+        match sig.issuer_key_id() {
+          Some(id) => id.equal(primary.key_id())
+          None => false
+        }
+      } else {
+        false
+      }
   }
 }
 

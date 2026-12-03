@@ -63,11 +63,13 @@ fn key_packet_encryption_usable_at(
   }
   for c in key.subkeys {
     if c.key.key_id().equal(packet.key_id()) {
-      return !subkey_revoked_at(c.revocation, key.primary, c.key, now) &&
+      return public_key_allows_encrypt(c.key) &&
+        !subkey_revoked_at(c.revocation, key.primary, c.key, now) &&
         component_usable(c.key, Some(c.binding), FLAG_ENCRYPT, now)
     }
   }
   key.primary.algo().is_rsa() &&
+  public_key_allows_encrypt(key.primary) &&
   component_usable(key.primary, Some(key.self_signature()), FLAG_ENCRYPT, now)
 }
 
@@ -83,6 +85,9 @@ fn key_packet_verify_usable_at(
   now : Int64,
 ) -> Bool raise {
   if key.is_revoked(now) || key.is_expired(now) {
+    return false
+  }
+  if !public_key_allows_sign(packet) {
     return false
   }
   if packet.key_id().equal(key.primary.key_id()) {

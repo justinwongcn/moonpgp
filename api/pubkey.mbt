@@ -6,6 +6,14 @@ fn create_pkesk(
   session_key : BytesView,
   sym_algo : @primitives.CipherAlgo,
 ) -> @packet.PkeskPacket raise {
+  if enc_key.algo() is @packet.X25519 && enc_key.version() < 6 {
+    @error.fail(
+      "api: X25519 encryption requires a v6 key (v4 X25519 keys are import/verify only)",
+    )
+  }
+  guard public_key_allows_encrypt(enc_key) else {
+    @error.fail("api: recipient key algorithm cannot encrypt")
+  }
   match enc_key.algo() {
     @packet.X25519 => {
       // §5.1.6: native 32-octet ephemeral key, no algorithm octet and no
@@ -68,6 +76,9 @@ fn unwrap_pkesk(
   pkesk : @packet.PkeskPacket,
   sk : @packet.SecretKeyPacket,
 ) -> (Int32, Bytes) raise {
+  guard public_key_allows_encrypt(sk.public) else {
+    @error.fail("api: secret key algorithm cannot decrypt")
+  }
   match pkesk.pub_algo() {
     @packet.X25519 => x25519_unwrap_session_key(pkesk, sk)
     @packet.Ecdh => ecdh_unwrap_session_key(pkesk, sk)
@@ -89,6 +100,9 @@ fn unwrap_pkesk_checked(
   pkesk : @packet.PkeskPacket,
   sk : @packet.SecretKeyPacket,
 ) -> (Int32, Bytes) raise {
+  guard public_key_allows_encrypt(sk.public) else {
+    @error.fail("api: secret key algorithm cannot decrypt")
+  }
   match pkesk.pub_algo() {
     @packet.X25519 => x25519_unwrap_session_key(pkesk, sk)
     @packet.Ecdh => ecdh_unwrap_session_key(pkesk, sk)

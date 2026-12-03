@@ -34,6 +34,30 @@ a released version when that version is published to mooncakes.io.
 - `Cast5State::wipe()` no longer aborts on its first call: the scheduled
   words (`km`, 32 entries) and the rotation words (`kr`, 16) are cleared
   against their own lengths instead of sharing one loop bound.
+- Key import no longer treats a third party's User ID certification as a
+  self-signature. Foreign certifications are ignored before they can
+  overwrite the real certification or make the whole certificate fail
+  validation; v6 candidate matching requires the authenticated Issuer
+  Fingerprint, while v4 retains its legacy key-id fallback.
+- Algorithm purpose is now enforced independently of Key Flags:
+  RSA Sign-Only keys cannot encrypt, RSA Encrypt-Only keys cannot sign,
+  and version-incompatible or unimplemented algorithms are rejected on
+  both generation and verification/decryption paths. The same truth table
+  is used by PKESK creation, signature creation, component selection and
+  KeyRing lookups.
+- v6 signature signer selection now uses only the authenticated Issuer
+  Fingerprint from the hashed subpacket area. Issuer Key ID is ignored for
+  v6, an unhashed fingerprint is not trusted, and a v6 signature without a
+  valid hashed fingerprint fails verification instead of falling back to
+  the primary key.
+- Document-signature verification now checks the actual issuing
+  component's Key Flags. Cross-certification proves a subkey accepts its
+  primary key; it does not grant signing capability, so an
+  encryption-only subkey and a certify-only primary can no longer verify
+  document signatures.
+- v6 secret-key unlock now rejects MD5, SHA-1 and RIPEMD-160 S2K before
+  derivation, as required by RFC 9580 §9.5. v4 legacy protection remains
+  readable.
 
 - BZip2 bit-reader crash: the limit comparison `pos + n <= length * 8`
   ran in Int32, so a Compressed packet of ~256 MB wrapped the guard into

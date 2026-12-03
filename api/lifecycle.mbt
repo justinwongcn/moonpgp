@@ -225,6 +225,7 @@ pub fn PublicKey::encryption_packet_at(
   let mut chosen : @packet.PublicKeyPacket? = None
   for c in self.subkeys {
     if !subkey_revoked_at(c.revocation, self.primary, c.key, now) &&
+      public_key_allows_encrypt(c.key) &&
       component_usable(c.key, Some(c.binding), FLAG_ENCRYPT, now) {
       chosen = Some(c.key)
     }
@@ -234,6 +235,7 @@ pub fn PublicKey::encryption_packet_at(
     None => ()
   }
   if self.primary.algo().is_rsa() &&
+    public_key_allows_encrypt(self.primary) &&
     component_usable(
       self.primary,
       Some(self.self_signature()),

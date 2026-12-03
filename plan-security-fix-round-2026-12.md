@@ -179,4 +179,32 @@
 3. **api 包只在 native 上跑过**：262 条全绿；js/wasm 两个靶仅验证了 primitives 与 mime（各 40/40、63/63），api 在 js/wasm 上的全量测试尚未跑。
 4. **CHANGELOG**：四条修复已写入 `[Unreleased] → Fixed`，并注明 B1.1 是行为变更。
 
-B2–B6 尚未开始。
+B2 已完成；B3–B6 尚未开始。
+
+## 执行记录（2026-12-03，B2 完成）
+
+| 项 | 改动 | 验证 |
+|---|---|---|
+| B2.1 | `api/key_codec.mbt`：认证进入 UID 绑定前按 issuer 过滤；v4 用 hashed fingerprint 或 legacy key id，v6 只认 hashed fingerprint；第三方认证不覆盖、不参与验签、不使导入失败 | `security_round_wbtest.mbt` 19/19（F5 5 万壳补主钥 issuer；新增"更新的第三方认证被忽略"回归） |
+| B2.2 | `api/key_signing.mbt` 私有版本感知用途谓词；PKESK 生成/解包、签名生成/验签、`encryption_packet_at`、`encryption_key`、KeyRing 可用性统一接表 | 新增 `algo_usage_wbtest.mbt` 6/6：RSA Sign-Only/Encrypt-Only、v4 X25519、v6 ECDH、DSA/ECDSA/Unknown、接收侧 |
+| B2.3 | `packet/sig.mbt`：v6 `issuer_key_id()` 只认 hashed 区长度 33、版本字节 6 的 Issuer Fingerprint；`api/sign.mbt`：v6 无 authenticated issuer 直接 `Failed` | packet `sig_v6_test.mbt` 2/2；api `sign_v6_test.mbt` 8/8（unhashed 伪造 keyid 不影响验签） |
+| B2.4 | `api/sign.mbt::lifecycle_status`：按实际签发组件检查 `FLAG_SIGN`；cross-certification 不授予签名能力 | `subkey_binding_wbtest.mbt` 10/10（加密子钥+合法 cross-cert → Failed；cert-only 主钥 → Failed） |
+| B2.5 | `api/lock.mbt::unlock_secret_key`：v6 私钥在派生/解密前拒绝 MD5/SHA-1/RIPEMD-160 S2K；v4 维持 legacy | `lock_wbtest.mbt` + `legacy_lock_wbtest.mbt` 4/4（3 哈希 × 253/254；v4 CAST5/SHA-1 对照） |
+
+统一验证：
+
+- `moon fmt` / `moon fmt --check`：通过
+- `moon check --target all`：0 error（23 个既有 warning）
+- `moon test -p justinwongcn/moonpgp/packet`：52/52
+- `moon test --target js|wasm -p justinwongcn/moonpgp/primitives`：各 40/40
+- `moon test --target js|wasm -p justinwongcn/moonpgp/mime`：各 63/63
+- `moon test -p justinwongcn/moonpgp/api`：273/273（native 全量，含 B2 新增回归）
+
+接口与范围：
+
+- 本轮全部为包内私有谓词/守卫，**无 `.mbti` 变更**。
+- B2.1 的“直接忽略第三方认证”按决策 2A 执行；不保存 keysigning 数据。
+- B2.2 同步收紧了接收侧，避免“生成侧拒绝、接收侧仍接受”的口径分裂。
+- B2.3 只确认代码路径；未把首轮低分的复合后果描述当作既定结论。
+- B2.4 未扩大处理主钥 self-signature 自身过期、embedded cross-cert 自身过期等独立遗留项。
+- B3–B6 尚未开始。

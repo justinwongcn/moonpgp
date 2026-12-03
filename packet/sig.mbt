@@ -665,9 +665,23 @@ pub fn SignaturePacket::creation_time(self : SignaturePacket) -> Int32? {
 }
 
 ///|
-/// Issuer key id, preferring the type 16 (Issuer Key ID) subpacket; falls
-/// back to the issuer-fingerprint subpacket's trailing key id.
+/// Issuer key id. For v6 signatures only the authenticated Issuer
+/// Fingerprint in the hashed area is accepted (RFC 9580 §5.2.3.12/33):
+/// Issuer Key ID is forbidden and an unhashed fingerprint is not trusted.
+/// v4 keeps the legacy lookup order for interoperability.
 pub fn SignaturePacket::issuer_key_id(self : SignaturePacket) -> Bytes? {
+  if self.version >= 6 {
+    let fp = find_subpacket(self.hashed_subpackets, SIGSUB_ISSUER_FINGERPRINT)
+    return match fp {
+      Some(fp) =>
+        if fp.length() == 33 && fp[0].to_int() == 6 {
+          Some(fp[1:9].to_owned())
+        } else {
+          None
+        }
+      None => None
+    }
+  }
   // Exact-length discipline even on direct construction (the struct is
   // constructible without parse): a ragged body is skipped, never handed
   // to slicing callers.

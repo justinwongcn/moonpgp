@@ -213,3 +213,46 @@ test "v6 keys inline-sign with a v6 One-Pass Signature packet" {
   assert_eq(text, data)
   assert_eq(status, @api.VerifyStatus::Ok)
 }
+
+///|
+/// B2.3: v6 signer selection ignores Issuer Key ID entirely. Mutating only
+/// the unhashed area leaves the authenticated signature valid, so a fake
+/// type-16 subpacket must neither change the reported issuer nor break
+/// verification.
+test "v6 verification ignores an unhashed Issuer Key ID" {
+  let v6pub = @api.PublicKey::from_armored(V6_PUB_ARMOR)
+  let block = @armor.decode(V6_SIG_ARMOR)
+  let packets = @packet.parse_packets(block.data().exact_view())
+  let mut mutated : @packet.SignaturePacket? = None
+  for p in packets {
+    if p.tag() == @packet.Signature {
+      let s = @packet.SignaturePacket::parse(p.body().exact_view())
+      mutated = Some({
+        ..s,
+        unhashed_subpackets: [
+          ..s.unhashed_subpackets(),
+          {
+            critical: false,
+            sub_type: @packet.SIGSUB_ISSUER_KEY_ID,
+            body: @primitives.from_hex("0011223344556677"),
+          },
+        ],
+      })
+    }
+  }
+  match mutated {
+    Some(sig) => {
+      assert_eq(sig.issuer_key_id(), Some(v6pub.key_id()))
+      let wire = @packet.serialize_packet(
+        @packet.Signature,
+        sig.to_body().exact_view(),
+      )
+      let armored = @armor.Signature.encode(wire.exact_view())
+      assert_eq(
+        @api.verify_detached(@utf8.encode(V6_MESSAGE), armored, v6pub),
+        @api.Ok,
+      )
+    }
+    None => fail("no signature packet in the frozen vector")
+  }
+}

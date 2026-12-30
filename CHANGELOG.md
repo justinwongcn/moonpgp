@@ -326,7 +326,9 @@ a released version when that version is published to mooncakes.io.
   again on the current toolchain: buffer writes use `write_bytesview`,
   the intentionally opaque public structs suppress the new
   `pub_struct_all_private` lint at package level, and an unused import
-  plus two test warnings are removed.
+  plus two test warnings are removed. The MoonBit setup action pins the
+  current upstream installer SHA-256 so CI and the release gate can
+  install the toolchain.
 
 ### Changed
 

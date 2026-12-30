@@ -105,7 +105,12 @@ fn build_rsa_secret_key_packet(
 /// Generate a fresh transferable key: RSA primary (certify+sign) with a
 /// User ID self-certification plus an RSA encryption subkey. `expiry`
 /// sets a Key Expiration Time (seconds from the key's creation; 0, the
-/// default, never expires) on both self-certification and binding.
+/// default, never expires) on the primary key's self-certification only:
+/// an expired primary invalidates the whole certificate (including its
+/// subkeys through `is_expired`), while each subkey binding keeps its own
+/// independent expiration of 0 so later primary renewal or clearing is
+/// not blocked by a stale subkey lifetime. Use `set_subkey_expiry` for
+/// an independent subkey expiry.
 pub fn generate_key(
   user_id : String,
   bits~ : Int32 = 3072,
@@ -133,7 +138,6 @@ pub fn generate_key(
     primary.public,
     subkey.public,
     now,
-    key_expiry=expiry,
   )
   PrivateKey::{
     primary,

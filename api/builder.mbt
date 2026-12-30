@@ -447,8 +447,12 @@ pub fn KeyGenBuilder::rsa_bits(
 
 ///|
 /// Expire the generated key after `seconds` (Key Expiration Time, RFC
-/// 9580 §5.2.3.6; counts from the key's creation). `set_expiry` on the
-/// finished key extends or clears it later.
+/// 9580 §5.2.3.6; counts from the key's creation). The lifetime is
+/// stamped on the primary key's self-certification, so it bounds the
+/// primary and (through primary expiry) the whole certificate including
+/// its subkeys; subkeys keep an independent binding expiration of 0 and
+/// can be given their own lifetime with `set_subkey_expiry`. `set_expiry`
+/// on the finished key extends or clears the primary expiry later.
 pub fn KeyGenBuilder::expires(
   self : KeyGenBuilder,
   seconds : Int64,

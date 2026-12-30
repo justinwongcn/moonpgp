@@ -114,7 +114,7 @@ pub fn seipd_v2_seal(
       Gcm => gcm_encrypt(bc, nonce.exact_view(), header5, plain[off:off + want])
       Eax => eax_encrypt(bc, nonce.exact_view(), header5, plain[off:off + want])
     }
-    out.write_bytes(chunk_ct.exact_view())
+    out.write_bytesview(chunk_ct.exact_view())
     off = off + want
     index = index + 1L
   }
@@ -125,7 +125,7 @@ pub fn seipd_v2_seal(
     Gcm => gcm_encrypt(bc, final_nonce.exact_view(), final_ad.exact_view(), b"")
     Eax => eax_encrypt(bc, final_nonce.exact_view(), final_ad.exact_view(), b"")
   }
-  out.write_bytes(tag.exact_view())
+  out.write_bytesview(tag.exact_view())
   out.to_bytes()
 }
 
@@ -192,7 +192,7 @@ pub fn seipd_v2_open(
           cipher[pos:pos + want + mode.tag_length()],
         )
     }
-    out.write_bytes(opened.exact_view())
+    out.write_bytesview(opened.exact_view())
     pos = pos + want + mode.tag_length()
     index = index + 1L
   }

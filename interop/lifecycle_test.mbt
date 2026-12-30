@@ -23,8 +23,13 @@ test "expired certification disables capabilities at a fixed now" {
   assert_true(key.can_verify(just_before))
   let just_after = 1339L
   assert_false(key.can_verify(just_after))
-  // now = 0 disables the time checks entirely.
-  assert_true(key.can_verify(0L))
+  // The expired certification also makes the primary itself expired now
+  // that signature expiration flows through `is_expired`.
+  assert_true(key.is_expired(just_after))
+  // now = 0 is fail-closed: the certification declares a Signature
+  // Expiration Time, so the key is treated as expired and cannot verify.
+  assert_true(key.is_expired(0L))
+  assert_false(key.can_verify(0L))
 }
 
 ///|
@@ -55,8 +60,8 @@ test "encrypting to a revoked recipient is refused" {
     _ => true
   }
   // Revocation needs no wall clock — the gate fires on every target.
-  // (Expiry gating is the clock-dependent half; it degrades to structural
-  // rules on the clockless targets, see @api/lifecycle.mbt.)
+  // (Expiry is fail-closed at the 0 clock: any declared lifetime counts
+  // as expired, see @api/lifecycle.mbt.)
   assert_true(raised)
   ignore(healthy)
 }

@@ -697,7 +697,7 @@ pub fn verify_key_signature(
   // digest of at least 256 bits.
   if hash_id is @primitives.Sha1 || hash_id is @primitives.Ripemd160 {
     match sig.creation_time() {
-      Some(t) if t >= 1577836800 => return false
+      Some(t) if weak_hash_recent(t) => return false
       Some(_) => ()
       // (audit hit-3) no creation time: "not recent" is unprovable.
       None => return false

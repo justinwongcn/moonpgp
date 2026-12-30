@@ -254,6 +254,14 @@ fn parse_transferable(packets : Array[@packet.RawPacket]) -> ParsedKey raise {
   // old full-scan made N certifications O(N²) before any signature
   // verification ran — minutes of CPU for a few MB of hostile armor (F5).
   let uid_index : Map[String, Int32] = Map([], capacity=16)
+  // A CertificationRevocation can precede the first certification that
+  // creates its binding (`UID || Revocation || Certification`). Verified
+  // revocations are buffered per User ID here and attached when that
+  // binding first appears; the earliest-effective rule still applies.
+  let pending_revocations : Map[String, @packet.SignaturePacket] = Map(
+    [],
+    capacity=4,
+  )
   let mut pending_uid : String? = None
   let mut direct : @packet.SignaturePacket? = None
   let subkeys : Array[ParsedSubkey] = []
@@ -317,40 +325,109 @@ fn parse_transferable(packets : Array[@packet.RawPacket]) -> ParsedKey raise {
             match uid_index.get(uid) {
               Some(i) =>
                 if certification_is_newer(s, bindings[i].self_signature) {
-                  bindings[i] = cert
+                  // A newer certification supersedes the old one, but a
+                  // revocation already attached to an imported binding is
+                  // never cleared by importing another certification:
+                  // replaying/re-importing certifications cannot revive a
+                  // revoked User ID. Reviving requires explicit local
+                  // re-certification via `add_user_id`, which emits a fresh
+                  // binding without the revocation.
+                  bindings[i] = { ..cert, revocation: bindings[i].revocation, }
                 }
               None => {
+                let pending_revocation = pending_revocations.remove_and_get(uid)
                 uid_index.set(uid, bindings.length())
-                bindings.push(cert)
+                bindings.push({ ..cert, revocation: pending_revocation, })
               }
             }
           }
-          @packet.DirectSignature => direct = Some(s)
+          @packet.DirectSignature =>
+            // Keep the newer Direct Key signature (B1.1): replaying an
+            // older Direct Key signature must not roll back expiry or
+            // flags.
+            match direct {
+              Some(cur) => if signature_is_newer(s, cur) { direct = Some(s) }
+              None => direct = Some(s)
+            }
           @packet.CertificationRevocation =>
             // The revocation of the certification just seen: attach it to
             // the matching User ID binding so it survives re-export and
-            // `is_user_id_revoked` can verify it lazily.
+            // `is_user_id_revoked` can verify it lazily. Only a
+            // cryptographically valid revocation is accepted, and among
+            // valid ones the earliest-effective survives: a forged or
+            // future-dated revocation cannot erase or delay a real one.
+            // If the revocation precedes the first certification that
+            // creates its binding (`UID || Revocation || Certification`),
+            // buffer it per User ID until that binding is created.
             match pending_uid {
-              Some(uid) =>
-                match uid_index.get(uid) {
-                  Some(i) =>
-                    bindings[i] = { ..bindings[i], revocation: Some(s), }
-                  None => ()
+              Some(uid) => {
+                let valid = match primary_pub {
+                  Some(primary) =>
+                    verify_key_signature(s, primary, primary, user_id=uid) catch {
+                      _ => false
+                    }
+                  None => false
                 }
+                if valid {
+                  match uid_index.get(uid) {
+                    Some(i) => {
+                      let kept = keep_earlier_revocation(
+                        bindings[i].revocation,
+                        s,
+                      )
+                      bindings[i] = { ..bindings[i], revocation: Some(kept), }
+                    }
+                    None => {
+                      let kept = keep_earlier_revocation(
+                        pending_revocations.get(uid),
+                        s,
+                      )
+                      pending_revocations.set(uid, kept)
+                    }
+                  }
+                }
+              }
               None => ()
             }
           @packet.SubkeyBinding =>
-            // A binding after the last subkey re-binds it (last wins); a
-            // binding with no subkey before it certifies nothing.
+            // A binding after the last subkey re-binds it, but only when
+            // it is newer (B1.1): replaying an older still-valid binding
+            // must not roll back the subkey's expiry or flags.
             if subkeys.length() > 0 {
               let last = subkeys[subkeys.length() - 1]
-              last.binding = Some(s)
+              match last.binding {
+                Some(cur) =>
+                  if signature_is_newer(s, cur) {
+                    last.binding = Some(s)
+                  }
+                None => last.binding = Some(s)
+              }
             }
           @packet.KeyRevocation => revocations.push(s)
           @packet.SubkeyRevocation =>
+            // Only a revocation that verifies over (primary, subkey) is
+            // kept; an invalid one never displaces an existing valid
+            // revocation. Among valid revocations the earliest-effective
+            // one wins so a later future-dated revocation cannot delay an
+            // already-effective one.
             if subkeys.length() > 0 {
               let last = subkeys[subkeys.length() - 1]
-              last.revocation = Some(s)
+              let valid = match primary_pub {
+                Some(primary) =>
+                  verify_key_signature(s, primary, last.public) catch {
+                    _ => false
+                  }
+                None => false
+              }
+              if valid {
+                match last.revocation {
+                  None => last.revocation = Some(s)
+                  Some(cur) =>
+                    if revocation_is_earlier(s, cur) {
+                      last.revocation = Some(s)
+                    }
+                }
+              }
             }
           // CertificationRevocation withdrawals are not modeled.
           _ => ()
@@ -645,18 +722,73 @@ fn certification_claims_primary(
 }
 
 ///|
+/// A signature's creation time as its unsigned 32-bit wire value (F09):
+/// timestamps past 2038 arrive as negative Int32s and must order after
+/// every pre-2038 stamp.
+fn creation_u32(sig : @packet.SignaturePacket) -> Int64? {
+  match sig.creation_time() {
+    Some(t) => Some(u32_secs(t))
+    None => None
+  }
+}
+
+///|
+/// True when `candidate` supersedes `current` as the governing signature
+/// of a component (B1.1): the later unsigned creation time wins. A
+/// signature without a creation subpacket never supersedes one that
+/// carries it, and equal times keep the first-seen one, so a replay or a
+/// byte-for-byte duplicate cannot flip the choice.
+fn signature_is_newer(
+  candidate : @packet.SignaturePacket,
+  current : @packet.SignaturePacket,
+) -> Bool {
+  match (creation_u32(candidate), creation_u32(current)) {
+    (Some(a), Some(b)) => a > b
+    (Some(_), None) => true
+    _ => false
+  }
+}
+
+///|
 /// True when `candidate` supersedes `current` as the governing
-/// certification of one User ID (B1.1): the later creation time wins.
-/// A certification without a creation subpacket never supersedes one that
-/// carries it, and equal times keep the first-seen one, so a byte-for-byte
-/// duplicate cannot flip the choice.
+/// certification of one User ID (B1.1).
 fn certification_is_newer(
   candidate : @packet.SignaturePacket,
   current : @packet.SignaturePacket,
 ) -> Bool {
-  match (candidate.creation_time(), current.creation_time()) {
-    (Some(a), Some(b)) => a > b
-    (Some(_), None) => true
+  signature_is_newer(candidate, current)
+}
+
+///|
+/// True when `candidate` is an earlier-effective revocation than
+/// `current`: the earliest valid revocation must survive so an appended
+/// future-dated one cannot delay it. Undated revocations count as
+/// immediately effective (earliest); equal times keep the first-seen one.
+fn revocation_is_earlier(
+  candidate : @packet.SignaturePacket,
+  current : @packet.SignaturePacket,
+) -> Bool {
+  match (creation_u32(candidate), creation_u32(current)) {
+    (Some(a), Some(b)) => a < b
+    (None, Some(_)) => true
     _ => false
+  }
+}
+
+///|
+/// Keep the earliest-effective revocation among `current` and a freshly
+/// verified `candidate`; equal timestamps keep the first-seen one.
+fn keep_earlier_revocation(
+  current : @packet.SignaturePacket?,
+  candidate : @packet.SignaturePacket,
+) -> @packet.SignaturePacket {
+  match current {
+    None => candidate
+    Some(cur) =>
+      if revocation_is_earlier(candidate, cur) {
+        candidate
+      } else {
+        cur
+      }
   }
 }

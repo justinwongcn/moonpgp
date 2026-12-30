@@ -182,9 +182,12 @@ fn seal_to_recipients(
 /// certification carrying the subpacket (audit c2g3); None when no
 /// certification states a preference — the key is then unconstrained
 /// for §12.2 purposes.
-fn recipient_symmetric_prefs(k : PublicKey) -> Array[Int32]? {
+fn recipient_symmetric_prefs(k : PublicKey, now : Int64) -> Array[Int32]? {
   let mut found : Array[Int32]? = None
   for uid in k.user_ids {
+    if user_id_binding_revoked(uid, k.primary, now) {
+      continue
+    }
     match
       @packet.find_subpacket(
         uid.self_signature.hashed_subpackets,
@@ -210,10 +213,15 @@ fn recipient_symmetric_prefs(k : PublicKey) -> Array[Int32]? {
 /// fallback when nobody states a preference.
 fn pick_v4_symmetric(
   recipients : Array[PublicKey],
+  now? : Int64,
 ) -> @primitives.CipherAlgo raise {
+  let effective_now = match now {
+    Some(t) => t
+    None => @primitives.unix_now()
+  }
   let lists : Array[Array[Int32]] = []
   for r in recipients {
-    match recipient_symmetric_prefs(r) {
+    match recipient_symmetric_prefs(r, effective_now) {
       Some(l) => lists.push(l)
       None => ()
     }
@@ -285,6 +293,9 @@ fn seal_esks_and_seipd(
       )
     }
   }
+  // Read the clock once: the recipient algorithm preferences and the
+  // lifecycle gates below judge revocations at the same instant.
+  let now = @primitives.unix_now()
   // RFC 9580 §5.2.3.15/§13.2: every recipient must accept the chosen pair,
   // so take the first recipient's preference order and intersect it with
   // every other recipient's candidate list.
@@ -294,7 +305,7 @@ fn seal_esks_and_seipd(
     // RFC 9580 §12.2 (audit c2g3): the message cipher MUST come from
     // every recipient's preference list; recipients without the subpacket
     // are unconstrained (AES-256 fallback, the strongest default).
-    (pick_v4_symmetric(recipients), @cipher.Ocb)
+    (pick_v4_symmetric(recipients, now~), @cipher.Ocb)
   }
   // Every v6 passphrase's AEAD must name the payload's AEAD (the SKESK's
   // HKDF AD carries the pair; audit f1 follow-up).
@@ -308,10 +319,9 @@ fn seal_esks_and_seipd(
   let session_key = @primitives.random_bytes(sym_algo.key_size())
   let w = @packet.Writer::new()
   // Lifecycle gate (M1): refuse to spend a session key on a recipient
-  // whose key is revoked or no longer encryption-capable. The clock is
-  // real on native; on the non-native targets it reads 0, which disables
-  // the time-dependent part of the checks (documented degradation).
-  let now = @primitives.unix_now()
+  // whose key is revoked or no longer encryption-capable. On native the
+  // clock is real; on clock-less targets `now = 0` makes components with
+  // declared expiry fail closed as expired (see @api/lifecycle.mbt).
   for recipient in recipients {
     guard !recipient.is_revoked(now) else {
       @error.fail("api: recipient key is revoked")

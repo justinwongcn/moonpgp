@@ -70,7 +70,12 @@ fn key_packet_encryption_usable_at(
   }
   key.primary.algo().is_rsa() &&
   public_key_allows_encrypt(key.primary) &&
-  component_usable(key.primary, Some(key.self_signature()), FLAG_ENCRYPT, now)
+  component_usable(
+    key.primary,
+    Some(key.self_signature_at(now)),
+    FLAG_ENCRYPT,
+    now,
+  )
 }
 
 ///|
@@ -93,7 +98,7 @@ fn key_packet_verify_usable_at(
   if packet.key_id().equal(key.primary.key_id()) {
     return component_usable(
       key.primary,
-      Some(key.self_signature()),
+      Some(key.self_signature_at(now)),
       FLAG_SIGN_OR_CERTIFY,
       now,
     )
@@ -116,8 +121,12 @@ fn key_packet_verify_usable_at(
 /// violation, not a lookup miss. `now` is REQUIRED (audit F15): the old
 /// `0` default silently skipped the expiry half of the gate — an expired
 /// key looked selectable — and the omission was invisible at call sites.
-/// On non-native targets `unix_now()` returns 0; pass it explicitly there
-/// and document that revocation still applies while expiry cannot.
+/// On non-native targets `unix_now()` returns 0; pass it explicitly
+/// there. `now = 0` is fail-closed for expiry: a component that declares
+/// a Key Expiration Time or Signature Expiration Time is treated as
+/// expired (see `api/lifecycle.mbt`), while components without an expiry
+/// declaration remain usable and revocation is still validated and
+/// applied cryptographically.
 pub fn KeyRing::find_encryption_key(
   self : KeyRing,
   key_id : BytesView,

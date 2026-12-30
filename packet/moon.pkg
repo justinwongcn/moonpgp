@@ -5,3 +5,7 @@ import {
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/debug",
 }
+
+// Reader and Writer are opaque public helpers with methods only.
+
+warnings = "-pub_struct_all_private"

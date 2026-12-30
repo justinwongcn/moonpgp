@@ -111,16 +111,23 @@ fn resign_sig_with_expiry(
 /// Set (or extend, or clear with 0) the primary key's expiry: every
 /// governing self-signature — each User ID certification plus the v6
 /// Direct Key signature — is re-issued with a Key Expiration Time of
-/// `seconds`. The lifetime counts from the KEY's creation time (RFC 9580
-/// §5.2.3.6 semantics), so "30 days from key creation" stays 2592000 no
-/// matter when the extension happens. The key must be unlocked.
+/// `seconds`. Only the primary key's self-certifications are re-signed;
+/// subkey bindings keep their own independent Key Expiration Time
+/// untouched (use `set_subkey_expiry` to change a subkey's own lifetime).
+/// The lifetime counts from the KEY's creation time (RFC 9580 §5.2.3.6
+/// semantics), so "30 days from key creation" stays 2592000 no matter
+/// when the extension happens. The key must be unlocked.
 ///
 /// # Example
 ///
 /// ```mbt check
 /// test "an expiry is visible through the lifecycle checks" {
 ///   let key = @api.generate_ed25519_key("E <e@example.com>").set_expiry(3600)
-///   let now = @primitives.unix_now()
+///   let now = if @primitives.unix_now() == 0L {
+///     1L
+///   } else {
+///     @primitives.unix_now()
+///   }
 ///   assert_false(key.is_expired(now))
 ///   assert_true(key.is_expired(now + 3601))
 /// }

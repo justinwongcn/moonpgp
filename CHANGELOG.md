@@ -9,6 +9,8 @@ a released version when that version is published to mooncakes.io.
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-30
+
 ### Fixed
 
 - A replayed, older self-certification can no longer roll back a key's
@@ -320,6 +322,11 @@ a released version when that version is published to mooncakes.io.
     branch and broke every locked-key import (moved to the usage-0
     branch), OPS pairing did not survive compression layers, and the
     missing-creation-time weak-hash bypass above.
+- The strict CI gate (`moon check --target all --deny-warn`) is clean
+  again on the current toolchain: buffer writes use `write_bytesview`,
+  the intentionally opaque public structs suppress the new
+  `pub_struct_all_private` lint at package level, and an unused import
+  plus two test warnings are removed.
 
 ### Changed
 
@@ -464,6 +471,21 @@ a released version when that version is published to mooncakes.io.
 
 ### Security
 
+- Key-lifecycle hardening after the B2 gate: imported User ID and
+  subkey revocations are verified before acceptance (invalid ones are
+  ignored, the earliest effective one wins), a newer imported
+  certification can no longer clear an attached revocation, and a
+  revocation that precedes its first certification
+  (`UID || Revocation || Certification`) is buffered and attached when
+  the binding appears. Revoked User IDs are filtered out of `user_id`,
+  `self_signature` and recipient preference selection; `can_verify`
+  now checks subkey revocation, signing purpose and
+  cross-certification; the encryption gate checks primary-key
+  revocation; a self-signature carrying an expiry without a creation
+  time fails closed; and the clockless `now = 0` path treats
+  lifetime-bound components as expired and active revocations as
+  effective. Expiry generated on the primary key no longer leaks into
+  independent subkey bindings.
 - Password decryption shares a per-message KDF budget (S3): every SKESK
   attempt costs a full derivation before it can prove the passphrase
   wrong, so an ESK-stuffed message was a pre-authentication CPU

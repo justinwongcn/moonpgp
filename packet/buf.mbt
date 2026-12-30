@@ -147,7 +147,7 @@ pub fn Writer::u32(self : Writer, v : Int32) -> Unit {
 
 ///|
 pub fn Writer::bytes(self : Writer, data : BytesView) -> Unit {
-  self.out.write_bytes(data)
+  self.out.write_bytesview(data)
 }
 
 ///|

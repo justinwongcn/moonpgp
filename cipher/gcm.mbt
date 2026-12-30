@@ -150,7 +150,7 @@ pub fn gcm_encrypt(
   while off < plain.length() {
     let end = if off + 16 < plain.length() { off + 16 } else { plain.length() }
     let ks = bc.encrypt_block(ctr.exact_view())
-    out.write_bytes(
+    out.write_bytesview(
       @primitives.xor_bytes(plain[off:end], ks.exact_view()[0:end - off]).exact_view(),
     )
     ctr = gcm_inc32(ctr.exact_view())
@@ -197,7 +197,7 @@ pub fn gcm_decrypt(
   while off < ct.length() {
     let end = if off + 16 < ct.length() { off + 16 } else { ct.length() }
     let ks = bc.encrypt_block(ctr.exact_view())
-    out.write_bytes(
+    out.write_bytesview(
       @primitives.xor_bytes(ct[off:end], ks.exact_view()[0:end - off]).exact_view(),
     )
     ctr = gcm_inc32(ctr.exact_view())

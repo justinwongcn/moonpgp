@@ -5,6 +5,19 @@
 /// re-issuance touched.
 
 ///|
+/// A live timestamp even on clock-less targets: 0 is the fail-closed
+/// "unknown clock" sentinel, while 1 is still inside the 3600 s test
+/// lifetimes (key creation time is 0 on those targets).
+fn live_test_now() -> Int64 {
+  let now = @primitives.unix_now()
+  if now == 0L {
+    1L
+  } else {
+    now
+  }
+}
+
+///|
 test "add_encryption_subkey: rotation keeps old mail readable" {
   let key = @api.generate_ed25519_key("R <r@example.com>")
   let msg = b"rotate me"
@@ -60,7 +73,7 @@ test "add_signing_subkey: binding carries a verifying cross-certification" {
 ///|
 test "set_expiry: the key expires, then unexpires when cleared" {
   let key = @api.generate_ed25519_key("E <e@example.com>").set_expiry(3600)
-  let now = @primitives.unix_now()
+  let now = live_test_now()
   assert_false(key.is_expired(now))
   assert_true(key.is_expired(now + 3601))
   let cleared = key.set_expiry(0)
@@ -74,7 +87,7 @@ test "set_expiry: the key expires, then unexpires when cleared" {
 test "set_expiry: v6 direct-key signature is re-issued too" {
   let key = @api.generate_ed25519_v6_key("V <v@example.com>").set_expiry(3600)
   let re = @api.PrivateKey::from_armored(key.to_armored(allow_unlocked=true))
-  let now = @primitives.unix_now()
+  let now = live_test_now()
   assert_true(re.is_expired(now + 3601))
   // The key still works while valid: sign and verify at `now`.
   assert_true(re.can_verify(now))
@@ -84,7 +97,7 @@ test "set_expiry: v6 direct-key signature is re-issued too" {
 test "set_subkey_expiry: encryption capability follows the subkey" {
   let key = @api.generate_ed25519_key("K <k@example.com>")
   let sub_id = key.to_public().subkeys[0].key.key_id()
-  let now = @primitives.unix_now()
+  let now = live_test_now()
   let extended = key.set_subkey_expiry(sub_id.exact_view(), 3600)
   assert_true(extended.can_encrypt(now))
   assert_false(extended.can_encrypt(now + 3601))
@@ -122,16 +135,19 @@ test "set_subkey_expiry: an unknown subkey id is an error" {
 }
 
 ///|
-test "KeyGenBuilder::expires stamps both self-signature and binding" {
+test "KeyGenBuilder::expires stamps self-signature, leaving binding open" {
   let key = @api.pgp()
     .key_generation()
     .add_user_id("G <g@example.com>")
     .expires(3600)
     .generate()
-  let now = @primitives.unix_now()
+  let now = live_test_now()
   assert_false(key.is_expired(now))
   assert_true(key.is_expired(now + 3601))
-  // The binding carries the same lifetime, so encryption dies with the key.
+  // The primary expiry binds the whole certificate, but the subkey
+  // binding itself stays open (independent subkey expiry is opt-in via
+  // set_subkey_expiry) so primary renewal/clearing is not blocked.
+  assert_eq(key.subkeys[0].binding.key_expiration_time(), 0)
   assert_true(key.can_encrypt(now))
   assert_false(key.can_encrypt(now + 3601))
 }

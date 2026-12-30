@@ -596,21 +596,22 @@ test "decrypt_and_verify tolerates a failing first key (F14)" {
 test "an appended older self-signature cannot roll back the expiry (B1.1)" {
   let key = generate_ed25519_key("B11 <b11@example.net>")
   let uid = key.user_id()
-  let current = key.set_expiry(3600)
+  // Base the two stamps on the key's creation time (0 on clock-less
+  // targets) so the older stamp stays an unsigned-earlier value instead
+  // of wrapping to 0xFFFFFFFF when creation is 0.
+  let base = key.primary.public.creation_time
+  let current = key.set_expiry(3600, created=base + 1)
   let cur_sig = current.self_signature()
   let cur_created = match cur_sig.creation_time() {
     Some(t) => t
     None => abort("test: re-issued certification has no creation time")
   }
+  assert_eq(cur_created, base + 1)
   // Same key, same User ID, no expiry at all, validly signed — one second
   // older than the certification it tries to replace.
-  let older = resign_sig_with_expiry(
-    cur_sig,
-    current.primary,
-    0,
-    cur_created - 1,
-    s => hash_certification(s, current.primary.public, uid),
-  )
+  let older = resign_sig_with_expiry(cur_sig, current.primary, 0, base, s => {
+    hash_certification(s, current.primary.public, uid)
+  })
   let w = @packet.Writer::new()
   w.bytes(
     @packet.serialize_packet(

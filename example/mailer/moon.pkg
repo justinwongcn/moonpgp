@@ -1,5 +1,4 @@
 import {
-  "moonbitlang/async",
   "justinwongcn/moonpgp/example/netmail",
   "justinwongcn/moonpgp/error",
   "justinwongcn/moonpgp/api",

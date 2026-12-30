@@ -19,7 +19,7 @@ pub fn cfb_encrypt(
       data[off:end],
       keystream.exact_view()[0:end - off],
     )
-    out.write_bytes(ct.exact_view())
+    out.write_bytesview(ct.exact_view())
     if end - off == bs {
       fr = ct
     }
@@ -48,7 +48,7 @@ pub fn cfb_decrypt(
       data[off:end],
       keystream.exact_view()[0:end - off],
     )
-    out.write_bytes(pt.exact_view())
+    out.write_bytesview(pt.exact_view())
     if end - off == bs {
       fr = data[off:end].to_owned()
     }

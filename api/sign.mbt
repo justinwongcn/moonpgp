@@ -103,7 +103,7 @@ fn signing_packet(key : PrivateKey) -> @packet.SecretKeyPacket raise {
     @error.fail("api: refusing to sign with an expired primary key")
   }
   let primary_may_sign = public_key_allows_sign(key.primary.public) &&
-    (match governing_flags(Some(key.self_signature())) {
+    (match governing_flags(Some(key.self_signature_at(now))) {
       Some(f) => (f & FLAG_SIGN) != 0
       // Absent key flags mean "assume every capability" (the legacy rule).
       None => true
@@ -547,6 +547,15 @@ pub(all) enum VerifyStatus {
 const SHA1_REJECT_AFTER : Int32 = 1577836800
 
 ///|
+/// True when a signature creation time is at or after the weak-hash
+/// cutoff. Wire timestamps are unsigned 32-bit seconds, but `creation_time`
+/// hands them back as a signed Int32, so timestamps past 2038 (high bit
+/// set) are negative and must be widened unsigned before comparing.
+fn weak_hash_recent(created : Int32) -> Bool {
+  (created.to_int64() & 0xFFFFFFFFL) >= SHA1_REJECT_AFTER.to_int64()
+}
+
+///|
 pub fn verify_detached(
   data : BytesView,
   armored_signature : String,
@@ -680,7 +689,7 @@ fn verify_signature_packet(
       // SHA-1 chosen-prefix demonstration (SHAttered, 2020-01-01).
       if hash_id is @primitives.Sha1 || hash_id is @primitives.Ripemd160 {
         match sig.creation_time() {
-          Some(t) if t >= SHA1_REJECT_AFTER => return Failed
+          Some(t) if weak_hash_recent(t) => return Failed
           Some(_) => ()
           // (audit hit-3) RFC 9580 §5.2.3.3 requires a creation-time
           // subpacket; a timestamp-less weak-hash signature cannot prove
@@ -713,9 +722,9 @@ fn verify_signature_packet(
 ///|
 /// Lifecycle gate after a cryptographically valid signature (S02): a
 /// signature from a revoked or expired key is not `Ok`. With `now = 0`
-/// (clock-less targets) the expiry checks are skipped but revocation
-/// signatures are still cryptographically validated — the same degradation
-/// `is_revoked` itself documents.
+/// (clock-less targets), components that declare a Key or Signature
+/// Expiration Time fail closed as Expired; revocation signatures are
+/// still cryptographically validated and treated as already effective.
 fn lifecycle_status(
   sig : @packet.SignaturePacket,
   verifier : PublicKey,
@@ -751,7 +760,7 @@ fn lifecycle_status(
   // signature must itself be allowed to sign.
   let governing = match comp {
     Some(c) => c.binding
-    None => verifier.self_signature()
+    None => verifier.self_signature_at(now)
   }
   match governing_flags(Some(governing)) {
     Some(f) if (f & FLAG_SIGN) == 0 => return Failed

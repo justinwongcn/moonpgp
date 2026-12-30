@@ -75,18 +75,23 @@ test "second certification of the same uid wins on import" {
 }
 
 ///|
-/// Revocation signatures attach during the import walk (and re-export
-/// writes them back); their cryptographic validity stays lazy by design.
+/// Key revocations attach during the import walk (validated lazily); a
+/// cryptographically valid subkey revocation attaches and survives
+/// re-export (invalid ones are ignored by the parser).
 test "revocation signatures attach and survive re-export" {
   let a = generate_ed25519_key("Rv <rv@example.com>")
   let key_revocation : @packet.SignaturePacket = {
     ..a.self_signature(),
     sig_type: @packet.KeyRevocation,
   }
-  let sub_revocation : @packet.SignaturePacket = {
-    ..a.subkeys[0].binding,
-    sig_type: @packet.SubkeyRevocation,
-  }
+  let sub_revocation = make_subkey_revocation_signature(
+    a.primary,
+    a.primary.public,
+    a.subkeys[0].secret.public,
+    NoReason,
+    None,
+    a.primary.public.creation_time,
+  )
   let w = @packet.Writer::new()
   w.bytes(
     @packet.serialize_packet(

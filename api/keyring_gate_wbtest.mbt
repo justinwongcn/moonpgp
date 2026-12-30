@@ -2,9 +2,9 @@
 /// Ring-level gate tests, written as missing-capability differentials:
 /// delete the lifecycle gate from `key_packet_*_usable_at`, revert the
 /// per-packet subkey judgment, or drop the cross-certification check,
-/// and one of these tests turns red. Direct `find_*` tests at `now = 0`
-/// cannot catch a deleted gate (time checks are off there), so every
-/// expiry differential runs both clock states against the same ring.
+/// and one of these tests turns red. `now = 0` (unknown clock) is
+/// fail-closed for components that declare a lifetime, so every expiry
+/// differential runs both clock states against the same ring.
 
 ///|
 /// Stamp a signature with a Key Expiration Time of `lifetime` seconds —
@@ -58,10 +58,10 @@ test "ring encryption lookup judges the matched subkey's own lifetime" {
   ring.add_public(fresh.to_public())
   let expired_id = pk.subkeys[0].key.key_id()
   let fresh_id = fresh.to_public().subkeys[0].key.key_id()
-  // The clock is REQUIRED now (audit F15): with it supplied, the expired
-  // component never resolves and the fresh sibling does. On the
-  // non-native fallback clock (0) expiry cannot bind — revocation still
-  // does — and that degraded semantics is now explicit at every call.
+  // The clock is REQUIRED (audit F15): with it supplied, the expired
+  // component never resolves and the fresh sibling does. `now = 0` is
+  // fail-closed: the declared lifetime is treated as expired, while a
+  // component with no expiry statement (the fresh sibling) stays usable.
   let now = @primitives.unix_now()
   if now != 0L {
     // The expiry is relative to creation (RFC 9580 §5.2.3.13); past
@@ -70,8 +70,8 @@ test "ring encryption lookup judges the matched subkey's own lifetime" {
     assert_true(ring.find_encryption_key(expired_id, now=later) is None)
     assert_true(ring.find_encryption_key(fresh_id, now=later) is Some(_))
   } else {
-    // Non-native fallback clock: expiry cannot bind, revocation still does.
-    assert_true(ring.find_encryption_key(expired_id, now~) is Some(_))
+    // Unknown clock (0): the declared lifetime fails closed.
+    assert_true(ring.find_encryption_key(expired_id, now~) is None)
     assert_true(ring.find_encryption_key(fresh_id, now~) is Some(_))
   }
 }
@@ -96,7 +96,8 @@ test "ring verification lookup judges the primary certification's lifetime" {
     assert_true(ring.find_verification_key(expired_id, now=later) is None)
     assert_true(ring.find_verification_key(fresh_id, now=later) is Some(_))
   } else {
-    assert_true(ring.find_verification_key(expired_id, now~) is Some(_))
+    // Unknown clock (0): the declared lifetime fails closed.
+    assert_true(ring.find_verification_key(expired_id, now~) is None)
     assert_true(ring.find_verification_key(fresh_id, now~) is Some(_))
   }
 }

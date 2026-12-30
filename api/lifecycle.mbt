@@ -2,10 +2,15 @@
 /// Key lifecycle (M1): expiry, revocation and capability checks aligned
 /// with gopenpgp's `Key.IsExpired / IsRevoked / CanEncrypt / CanVerify`.
 ///
-/// Every function takes `now` as seconds since the Unix epoch; `now = 0`
-/// disables all time checks — the non-native targets have no clock
-/// (`@primitives.unix_now` yields 0 there), so behavior degrades to the
-/// pre-lifecycle structural rules instead of spuriously failing.
+/// Every function takes `now` as seconds since the Unix epoch. `now = 0`
+/// means the clock is unknown (the non-native targets have no clock:
+/// `@primitives.unix_now` yields 0 there), and is treated FAIL-CLOSED:
+/// any component that declares an expiry statement (a nonzero Key
+/// Expiration Time or Signature Expiration Time) is treated as expired,
+/// because an unknown clock cannot prove it is still live. Components
+/// with no expiry declaration stay usable. Revocations are unaffected by
+/// the clock: `now = 0` still validates them cryptographically and treats
+/// them as already effective.
 
 ///|
 /// Key flag bits (RFC 9580 §5.2.3.29). The capability masks used here
@@ -41,6 +46,9 @@ fn u32_secs(t : Int32) -> Int64 {
 /// Key Expiration Time is nonzero and `now` lies after the key's creation
 /// time plus that many seconds (go-crypto's `keyExpired` semantics: the
 /// lifetime counts from the key packet's creation, not the signature's).
+/// A zero lifetime means "never expires" and is always false. When the
+/// lifetime is nonzero but `now = 0` (unknown clock), the declared
+/// expiry cannot be proven unexpired, so this fails closed as expired.
 /// Both operands are unsigned (F09), summed in Int64 — a lifetime whose
 /// absolute expiry crosses 2038 must not wrap into "already expired".
 fn packet_expired_at(
@@ -48,9 +56,6 @@ fn packet_expired_at(
   governing_sig : @packet.SignaturePacket?,
   now : Int64,
 ) -> Bool {
-  if now == 0L {
-    return false
-  }
   let lifetime = match governing_sig {
     Some(s) => s.key_expiration_time()
     None => 0
@@ -58,25 +63,31 @@ fn packet_expired_at(
   if lifetime == 0 {
     return false
   }
+  if now == 0L {
+    return true
+  }
   now > u32_secs(packet.creation_time) + u32_secs(lifetime)
 }
 
 ///|
 /// True when a signature has itself expired at `now`: its Signature
-/// Expiration Time is nonzero and `now` lies after its creation time plus
-/// that many seconds. An expired governing signature leaves the component
-/// it certifies without a current statement of capability.
+/// Expiration Time is nonzero and either `now = 0` (unknown clock:
+/// fail-closed), its Creation Time is missing (RFC 9580 §5.2.3.3 requires
+/// one, so expiry cannot be ruled out), or `now` lies after its creation
+/// time plus that many seconds. A zero lifetime means the signature never
+/// expires. An expired governing signature leaves the component it
+/// certifies without a current statement of capability.
 fn sig_expired_at(sig : @packet.SignaturePacket, now : Int64) -> Bool {
-  if now == 0L {
-    return false
-  }
   let lifetime = sig.sig_expiration_time()
   if lifetime == 0 {
     return false
   }
+  if now == 0L {
+    return true
+  }
   match sig.creation_time() {
     Some(created) => now > u32_secs(created) + u32_secs(lifetime)
-    None => false
+    None => true
   }
 }
 
@@ -92,8 +103,8 @@ fn sig_expired_opt(sig : @packet.SignaturePacket?, now : Int64) -> Bool {
 /// True when any stored primary-key revocation verifies over the key and
 /// has already taken effect at `now`. A revocation whose cryptographic
 /// check fails or errors is ignored — an invalid revocation must not be
-/// able to disable a key. `now = 0` still validates the signature but
-/// ignores effective-date questions.
+/// able to disable a key. `now = 0` (unknown clock) still validates the
+/// signature and deliberately treats it as already effective.
 fn primary_revoked_at(
   revocations : Array[@packet.SignaturePacket],
   primary : @packet.PublicKeyPacket,
@@ -135,8 +146,9 @@ fn subkey_revoked_at(
 
 ///|
 /// A future-dated revocation has not taken effect yet; undated ones are
-/// treated as immediately effective. `now = 0` (no time) lets every
-/// stored revocation through to the cryptographic check.
+/// treated as immediately effective. `now = 0` (unknown clock) is
+/// deliberately fail-closed for revocation too: every stored revocation
+/// that cryptographically verifies is treated as already effective.
 fn revocation_effective_at(sig : @packet.SignaturePacket, now : Int64) -> Bool {
   if now == 0L {
     return true
@@ -187,14 +199,22 @@ fn component_usable(
 
 ///|
 /// True when the primary key expired at `now`, per the Key Expiration
-/// Time of its certification (or, failing that, its Direct Key
-/// signature). Subkey expiry is judged separately inside `can_encrypt`.
+/// Time or Signature Expiration Time of its governing certification (or,
+/// failing that, its Direct Key signature). The signature-expiry half
+/// means an expired self-signature binds the whole certificate: every
+/// subkey and the signing/verification paths consult `is_expired`. A
+/// signature that declares a lifetime but lacks the RFC-required
+/// Creation Time also counts as expired. Subkey expiry is judged
+/// separately inside `can_encrypt`/`can_verify`.
 pub fn PublicKey::is_expired(self : PublicKey, now : Int64) -> Bool {
-  if packet_expired_at(self.primary, Some(self.self_signature()), now) {
+  let self_sig = self.self_signature_at(now)
+  if packet_expired_at(self.primary, Some(self_sig), now) ||
+    sig_expired_at(self_sig, now) {
     return true
   }
   match self.direct_signature {
-    Some(d) => packet_expired_at(self.primary, Some(d), now)
+    Some(d) =>
+      packet_expired_at(self.primary, Some(d), now) || sig_expired_at(d, now)
     None => false
   }
 }
@@ -211,15 +231,15 @@ pub fn PublicKey::is_revoked(self : PublicKey, now : Int64) -> Bool {
 /// The encryption-capable packet to use at `now`: the last usable
 /// encryption subkey in wire order (each judged by its own binding —
 /// flags, expiry, revocation), otherwise the primary for RSA. None when
-/// nothing on the key may encrypt at `now`. An expired primary invalidates
-/// every component (the rule the verification path applies, N7): a subkey
-/// only exists as part of its certificate, so nothing is selectable past
-/// primary expiry.
+/// nothing on the key may encrypt at `now`. A revoked or expired primary
+/// invalidates every component (the rule the verification path applies,
+/// N7): a subkey only exists as part of its certificate, so nothing is
+/// selectable once the primary itself is revoked or expired.
 pub fn PublicKey::encryption_packet_at(
   self : PublicKey,
   now : Int64,
 ) -> @packet.PublicKeyPacket? {
-  if self.is_expired(now) {
+  if self.is_revoked(now) || self.is_expired(now) {
     return None
   }
   let mut chosen : @packet.PublicKeyPacket? = None
@@ -238,7 +258,7 @@ pub fn PublicKey::encryption_packet_at(
     public_key_allows_encrypt(self.primary) &&
     component_usable(
       self.primary,
-      Some(self.self_signature()),
+      Some(self.self_signature_at(now)),
       FLAG_ENCRYPT,
       now,
     ) {
@@ -262,24 +282,35 @@ pub fn PublicKey::can_encrypt(self : PublicKey, now : Int64) -> Bool {
 
 ///|
 /// True when, at `now`, some component may sign or certify: not revoked,
-/// not expired (the primary's expiry binds the whole certificate), and
-/// primary (or any subkey) flags permit signing/certifying with the
-/// governing signatures unexpired.
+/// not expired (the primary's expiry binds the whole certificate), the
+/// component's algorithm is signing-capable, its flags permit
+/// signing/certifying with the governing signatures unexpired, and a
+/// subkey additionally is not revoked and carries a verifying embedded
+/// Primary Key Binding cross-certification (the real verification path
+/// in `verify_signature_packet` refuses uncrossed subkeys).
 pub fn PublicKey::can_verify(self : PublicKey, now : Int64) -> Bool {
   if self.is_revoked(now) || self.is_expired(now) {
     return false
   }
-  if component_usable(
+  if public_key_allows_sign(self.primary) &&
+    component_usable(
       self.primary,
-      Some(self.self_signature()),
+      Some(self.self_signature_at(now)),
       FLAG_SIGN_OR_CERTIFY,
       now,
     ) {
     return true
   }
   for c in self.subkeys {
-    if component_usable(c.key, Some(c.binding), FLAG_SIGN_OR_CERTIFY, now) {
-      return true
+    if !subkey_revoked_at(c.revocation, self.primary, c.key, now) &&
+      public_key_allows_sign(c.key) &&
+      component_usable(c.key, Some(c.binding), FLAG_SIGN_OR_CERTIFY, now) {
+      let crossed = subkey_cross_certified(c.binding, self.primary, c.key) catch {
+        _ => false
+      }
+      if crossed {
+        return true
+      }
     }
   }
   false

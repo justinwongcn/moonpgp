@@ -139,10 +139,11 @@ fn make_uid_revocation_signature(
 /// key — the "I also answer to this address" operation. The new
 /// certification inherits the key flags of the key-level self-signature
 /// so capability statements stay consistent across User IDs.
-/// Re-certifying an existing User ID replaces its binding outright (the
-/// same last-certification-wins rule import applies), which is how a
-/// formerly revoked identity becomes usable again. The key must be
-/// unlocked.
+/// Re-certifying an existing User ID replaces its binding outright,
+/// dropping its revocation — the explicit way a formerly revoked identity
+/// becomes usable again. Imported revocations are preserved fail-closed
+/// even alongside a newer certification; only this local reissue clears
+/// them. The key must be unlocked.
 pub fn PrivateKey::add_user_id(
   self : PrivateKey,
   user_id : String,
@@ -153,14 +154,19 @@ pub fn PrivateKey::add_user_id(
     Some(t) => t
     None => @primitives.unix_now().to_int()
   }
-  let flags = governing_flags(Some(self.self_signature())).unwrap_or(0x03)
+  // Inherit from the governing self-signature at the explicit `created`
+  // timestamp, not at the wall clock: UID revocation effectiveness in
+  // `self_signature()` depends on time, so a wall-clock lookup would pick
+  // a different binding on clock-less or historical-time calls.
+  let governing = self.self_signature_at(u32_secs(now))
+  let flags = governing_flags(Some(governing)).unwrap_or(0x03)
   // The key-level expiry lives in the governing self-signature (S2): a
   // re-issued certification that dropped the Key Expiration Time would
   // silently lift the certificate's expiry — the write-side mirror of the
   // verify-path N7 asymmetry. Inherit it the way the flags are inherited;
   // 0 (no expiry) stays 0. gpg refuses add-uid on an expired key outright,
   // so re-certifying never had business clearing the statement.
-  let key_expiry = u32_secs(self.self_signature().key_expiration_time())
+  let key_expiry = u32_secs(governing.key_expiration_time())
   let sig = make_self_signature(
     self.primary,
     self.primary.public,

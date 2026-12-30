@@ -96,7 +96,7 @@ pub fn ArmorBlock::header(self : ArmorBlock, key : String) -> String? {
 
 ///|
 /// Version header emitted when the caller does not supply one.
-const VERSION_STRING : String = "moonpgp 0.4.0"
+const VERSION_STRING : String = "moonpgp 0.4.1"
 
 ///|
 /// Armor headers are printable ASCII per RFC 9580 §6.3. A value carrying

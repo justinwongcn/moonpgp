@@ -172,9 +172,9 @@ test "signed part raw span excludes boundary crlf" {
 /// one node per delimiter, each keeping two full-span copies. The session
 /// budget must reject the flood instead of growing without bound.
 test "a delimiter flood is stopped by the part budget" {
-  let sb = StringBuilder::new()
+  let sb = StringBuilder()
   sb.write_string("Content-Type: multipart/mixed; boundary=\"a\"\r\n\r\n")
-  for i in 0..<120_000 {
+  for _ in 0..<120_000 {
     sb.write_string("--a\r\n")
   }
   sb.write_string("--a--\r\n")

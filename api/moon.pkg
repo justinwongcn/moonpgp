@@ -10,3 +10,9 @@ import {
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/debug",
 }
+
+// Public builders and KeyRing are intentionally opaque: they expose methods
+// but no fields. Suppress the all-private-fields lint instead of weakening
+// their public API.
+
+warnings = "-pub_struct_all_private"

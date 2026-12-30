@@ -186,7 +186,7 @@ pub fn aead_seal(
       chunk_size.to_int()
     }
     let ad = aead_ad(header5, index, Bytes::make(0, b'\x00').exact_view())
-    out.write_bytes(
+    out.write_bytesview(
       aead_seal_chunk(
         bc,
         mode,
@@ -208,7 +208,7 @@ pub fn aead_seal(
     total.push(((total_i64 >> shift) & 0xFFL).to_int().to_byte())
   }
   let fad = aead_ad(header5, index, Bytes::from_array(total).exact_view())
-  out.write_bytes(
+  out.write_bytesview(
     aead_seal_chunk(
       bc,
       mode,
@@ -258,7 +258,7 @@ pub fn aead_open(
       chunk_size.to_int()
     }
     let ad = aead_ad(header5, index, Bytes::make(0, b'\x00').exact_view())
-    out.write_bytes(
+    out.write_bytesview(
       aead_open_chunk(
         bc,
         mode,

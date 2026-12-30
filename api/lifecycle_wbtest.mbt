@@ -8,7 +8,8 @@
 ///|
 test "a fresh key is alive and capable" {
   let key = generate_key("Life <life@example.com>", bits=3072)
-  // now = 0 disables the time checks entirely.
+  // now = 0 (unknown clock) is fail-closed only for declared lifetimes:
+  // this fresh key declares none, so it stays alive and capable.
   assert_false(key.is_expired(0L))
   assert_false(key.is_revoked(0L))
   assert_true(key.can_encrypt(0L))
@@ -157,8 +158,9 @@ test "expired subkey binding drops the subkey from encryption selection" {
     // Verification is unaffected by the subkey's expiry.
     assert_true(pk.can_verify(later))
   }
-  // now = 0 turns the time checks off and the subkey is selected again.
-  assert_true(pk.encryption_packet_at(0L) is Some(_))
+  // now = 0 is fail-closed: the binding declares a 60 s lifetime, so the
+  // subkey is treated as expired and is not selected at the unknown clock.
+  assert_true(pk.encryption_packet_at(0L) is None)
 }
 
 ///|

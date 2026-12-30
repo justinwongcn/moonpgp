@@ -12,11 +12,11 @@ pub fn seipd_v1_encrypt(
   // full copies of the plaintext (prefix||inner||tail, then +MDC); this
   // makes exactly one intermediate copy for the SHA-1 input.
   let buf = Buffer(capacity=prefix.length() + inner.length() + 22)
-  buf.write_bytes(prefix.exact_view())
-  buf.write_bytes(inner)
-  buf.write_bytes(tail.exact_view())
+  buf.write_bytesview(prefix.exact_view())
+  buf.write_bytesview(inner)
+  buf.write_bytesview(tail.exact_view())
   let mdc = @primitives.Sha1.digest(buf.to_bytes().exact_view())
-  buf.write_bytes(mdc.exact_view())
+  buf.write_bytesview(mdc.exact_view())
   let zeros = Bytes::make(bc.block_size(), b'\x00')
   cfb_encrypt(bc, zeros, buf.to_bytes().exact_view())
 }

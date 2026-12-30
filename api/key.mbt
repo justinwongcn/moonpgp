@@ -87,24 +87,67 @@ pub fn PrivateKey::fingerprint(self : PrivateKey) -> Bytes raise {
 
 ///|
 /// The primary User ID string: the one whose self-certification carries
-/// the Primary User ID flag, else the first certified User ID; empty for
-/// a bare v6 key.
+/// the Primary User ID flag among the non-revoked bindings, else the
+/// first non-revoked User ID; empty for a bare v6 key or when every
+/// User ID has an effective revocation.
 pub fn PrivateKey::user_id(self : PrivateKey) -> String {
-  primary_user_id_of(self.user_ids)
+  primary_user_id_of(self.user_ids, self.primary.public, @primitives.unix_now())
 }
 
 ///|
-fn primary_user_id_of(bindings : Array[UserIdBinding]) -> String {
-  let mut first = ""
+/// True when `b` carries a CertificationRevocation signature by `primary`
+/// over its own User ID that cryptographically verifies and has already
+/// taken effect at `now`. A forged, foreign, or future-dated revocation
+/// is ignored — an invalid revocation must not hide an identity.
+fn user_id_binding_revoked(
+  b : UserIdBinding,
+  primary : @packet.PublicKeyPacket,
+  now : Int64,
+) -> Bool {
+  match b.revocation {
+    Some(s) =>
+      (verify_key_signature(s, primary, primary, user_id=b.user_id) catch {
+        _ => false
+      }) &&
+      revocation_effective_at(s, now)
+    None => false
+  }
+}
+
+///|
+/// The binding selected as the certificate's primary identity: the first
+/// non-revoked binding carrying the Primary User ID flag, else the first
+/// non-revoked binding; None when every User ID is revoked.
+fn primary_user_id_binding(
+  bindings : Array[UserIdBinding],
+  primary : @packet.PublicKeyPacket,
+  now : Int64,
+) -> UserIdBinding? {
+  let mut first : UserIdBinding? = None
   for b in bindings {
-    if first == "" {
-      first = b.user_id
+    if user_id_binding_revoked(b, primary, now) {
+      continue
+    }
+    if first is None {
+      first = Some(b)
     }
     if b.self_signature.is_primary_user_id() {
-      return b.user_id
+      return Some(b)
     }
   }
   first
+}
+
+///|
+fn primary_user_id_of(
+  bindings : Array[UserIdBinding],
+  primary : @packet.PublicKeyPacket,
+  now : Int64,
+) -> String {
+  match primary_user_id_binding(bindings, primary, now) {
+    Some(b) => b.user_id
+    None => ""
+  }
 }
 
 ///|
@@ -113,7 +156,24 @@ fn primary_user_id_of(bindings : Array[UserIdBinding]) -> String {
 /// two exists, so this never aborts on a key obtained through
 /// `from_bytes`/`from_armored`/`generate_*`.
 pub fn PrivateKey::self_signature(self : PrivateKey) -> @packet.SignaturePacket {
-  key_level_self_signature(self.user_ids, self.direct_signature)
+  self.self_signature_at(@primitives.unix_now())
+}
+
+///|
+/// Internal time-explicit counterpart of `self_signature`: selects the
+/// governing certification with User ID revocation effectiveness judged
+/// at `now`, not at the wall clock. Callers that already carry an
+/// explicit lifecycle timestamp must use this to stay time-consistent.
+fn PrivateKey::self_signature_at(
+  self : PrivateKey,
+  now : Int64,
+) -> @packet.SignaturePacket {
+  key_level_self_signature(
+    self.user_ids,
+    self.direct_signature,
+    self.primary.public,
+    now,
+  )
 }
 
 ///|
@@ -130,10 +190,11 @@ pub fn PublicKey::fingerprint(self : PublicKey) -> Bytes raise {
 
 ///|
 /// The primary User ID string: the one whose self-certification carries
-/// the Primary User ID flag, else the first certified User ID; empty for
-/// a bare v6 key.
+/// the Primary User ID flag among the non-revoked bindings, else the
+/// first non-revoked User ID; empty for a bare v6 key or when every
+/// User ID has an effective revocation.
 pub fn PublicKey::user_id(self : PublicKey) -> String {
-  primary_user_id_of(self.user_ids)
+  primary_user_id_of(self.user_ids, self.primary, @primitives.unix_now())
 }
 
 ///|
@@ -142,7 +203,24 @@ pub fn PublicKey::user_id(self : PublicKey) -> String {
 /// two exists, so this never aborts on a key obtained through
 /// `from_bytes`/`from_armored`/`generate_*`.
 pub fn PublicKey::self_signature(self : PublicKey) -> @packet.SignaturePacket {
-  key_level_self_signature(self.user_ids, self.direct_signature)
+  self.self_signature_at(@primitives.unix_now())
+}
+
+///|
+/// Internal time-explicit counterpart of `self_signature`: selects the
+/// governing certification with User ID revocation effectiveness judged
+/// at `now`, not at the wall clock. Lifecycle, keyring and verification
+/// paths that take an explicit `now` must use this.
+fn PublicKey::self_signature_at(
+  self : PublicKey,
+  now : Int64,
+) -> @packet.SignaturePacket {
+  key_level_self_signature(
+    self.user_ids,
+    self.direct_signature,
+    self.primary,
+    now,
+  )
 }
 
 ///|
@@ -207,23 +285,27 @@ pub extend SecretSubkeyCert with @moonbitlang/core/debug.Debug::{to_repr}
 /// The binding that governs key-level parameters (B1.1): the Primary User
 /// ID's certification — the same binding `user_id` reports — so `user_id`
 /// and `self_signature` can never describe different User IDs. Falls back
-/// to the first certification, then to the Direct Key signature of a bare
-/// v6 key.
+/// to the Direct Key signature of a bare v6 key.
 fn key_level_self_signature(
   bindings : Array[UserIdBinding],
   direct : @packet.SignaturePacket?,
+  primary : @packet.PublicKeyPacket,
+  now : Int64,
 ) -> @packet.SignaturePacket {
-  if bindings.length() > 0 {
-    let want = primary_user_id_of(bindings)
-    for b in bindings {
-      if b.user_id == want {
-        return b.self_signature
-      }
-    }
-    return bindings[0].self_signature
+  match primary_user_id_binding(bindings, primary, now) {
+    Some(b) => return b.self_signature
+    None => ()
   }
+  // Every User ID is revoked (or there is none): `self_signature` keeps
+  // its non-aborting structural contract by falling back to the Direct
+  // Key signature when present, else the first stored binding.
   match direct {
     Some(d) => d
-    None => abort("api: key has no self-signature")
+    None =>
+      if bindings.length() > 0 {
+        bindings[0].self_signature
+      } else {
+        abort("api: key has no self-signature")
+      }
   }
 }

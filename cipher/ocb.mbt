@@ -193,13 +193,13 @@ pub fn ocb_encrypt(
       .exact_view(),
       offset.exact_view(),
     )
-    out.write_bytes(ct.exact_view())
+    out.write_bytesview(ct.exact_view())
     checksum = @primitives.xor_bytes(checksum.exact_view(), pt)
   }
   if p_star.length() > 0 {
     offset = @primitives.xor_bytes(offset.exact_view(), l_star.exact_view())
     let keystream = bc.encrypt_block(offset.exact_view())
-    out.write_bytes(
+    out.write_bytesview(
       @primitives.xor_bytes(p_star, keystream.exact_view()[0:p_star.length()]).exact_view(),
     )
     let pad = ocb_partial_block(p_star)
@@ -216,7 +216,7 @@ pub fn ocb_encrypt(
     .exact_view(),
     sum.exact_view(),
   )
-  out.write_bytes(tag.exact_view())
+  out.write_bytesview(tag.exact_view())
   out.to_bytes()
 }
 
@@ -297,7 +297,7 @@ pub fn ocb_decrypt(
       .exact_view(),
       offset.exact_view(),
     )
-    out.write_bytes(pt.exact_view())
+    out.write_bytesview(pt.exact_view())
     checksum = @primitives.xor_bytes(checksum.exact_view(), pt.exact_view())
   }
   if c_star.length() > 0 {
@@ -307,7 +307,7 @@ pub fn ocb_decrypt(
       c_star,
       keystream.exact_view()[0:c_star.length()],
     )
-    out.write_bytes(pt.exact_view())
+    out.write_bytesview(pt.exact_view())
     let pad = ocb_partial_block(pt.exact_view())
     checksum = @primitives.xor_bytes(checksum.exact_view(), pad.exact_view())
   }

@@ -38,7 +38,14 @@ test "verify gpg ed25519 detached signature" {
     read_testdata("interop_gpg_ed25519_sig.asc"),
     key,
   )
-  assert_eq(status, @api.Ok)
+  // The fixture key declares an expiration; clockless targets (unix_now
+  // = 0) treat that lifetime fail-closed as expired.
+  let expected = if @primitives.unix_now() == 0L {
+    @api.Expired
+  } else {
+    @api.Ok
+  }
+  assert_eq(status, expected)
   let tampered = @primitives.utf8_bytes("hello gpg ed25519!")
   assert_eq(
     @api.verify_detached(
@@ -59,6 +66,11 @@ test "verify gpg ed25519 cleartext signature" {
     read_testdata("interop_gpg_ed25519_cleartext.asc"),
     key,
   )
-  assert_eq(status, @api.Ok)
+  let expected = if @primitives.unix_now() == 0L {
+    @api.Expired
+  } else {
+    @api.Ok
+  }
+  assert_eq(status, expected)
   assert_eq(recovered, "hello gpg ed25519")
 }

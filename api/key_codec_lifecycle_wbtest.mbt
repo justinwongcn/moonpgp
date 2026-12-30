@@ -587,7 +587,7 @@ test "pending revocations ignore invalid and keep earliest valid" {
       key.primary.public,
       uid,
       None,
-      created - 20,
+      created + 5,
     ),
   )
   assert_false(
@@ -610,7 +610,7 @@ test "pending revocations ignore invalid and keep earliest valid" {
     key.primary.public,
     uid,
     None,
-    created - 10,
+    created + 10,
   )
   let w = kcl_primary_wire(key)
   kcl_write_uid(w, uid)
@@ -622,7 +622,7 @@ test "pending revocations ignore invalid and keep earliest valid" {
   assert_true(re.user_ids[0].revocation is Some(_))
   assert_eq(
     re.user_ids[0].revocation.unwrap().creation_time(),
-    Some(created - 10),
+    Some(created + 10),
   )
   assert_true(re.is_user_id_revoked(uid, 0L))
 }

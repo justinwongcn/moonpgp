@@ -12,14 +12,13 @@ together with the applicable licenses and attributions.
 
 | Package | Version | License | Used for（用途） | Repository |
 |---|---|---|---|---|
-| moonbitlang/core | 0.10.16+b1a0e846e（moon 0.1.20261020 工具链自带，不在 `moon.mod` 中） | Apache-2.0 | 标准库：`Bytes`/`FixedArray`/`@buffer`、`@bigint`（Ed25519/X25519 域算术底座）、`@encoding`（base64/hex/utf8）、`@random`（ChaCha8）、`@env`（平台熵） | https://github.com/moonbitlang/core |
+| moonbitlang/core | 1.0.0-rc3+59b6157b9（moon 0.1.20261218 工具链自带，不在 `moon.mod` 中） | Apache-2.0 | 标准库：`Bytes`/`FixedArray`/`@buffer`、`@bigint`（Ed25519/X25519 域算术底座）、`@encoding`（base64/hex/utf8）、`@random`（ChaCha8）、`@env`（平台熵）、`@compress/flate` 与 `@compress/zlib`（DEFLATE/ZLIB 压缩与解压） | https://github.com/moonbitlang/core |
 | moonbitlang/x | 0.5.5 | Apache-2.0 | `x/crypto`：SHA 全家桶/MD5/RIPEMD-160/HMAC、AES-128/192/256 ECB 单块原语（对称加密路径底座）；`x/fs`：CLI/库传输读文件（FileTransport、netmail） | https://github.com/moonbitlang/x |
-| moonbit-community/flate | 0.9.0 | Apache-2.0 | DEFLATE/ZLIB 压缩与解压（`compress` 包的替换点） | https://github.com/moonbit-community/flate |
 | moonbitlang/async | 0.22.4 | Apache-2.0 | 异步运行时与传输：`async/io`/`async/socket`/`async/tls`（example/netmail 的异步 SMTP/IMAP 与 TLS 提交）、mailer 的 `async fn main`（示例/演示层，非库 API） | https://github.com/moonbitlang/async |
 
-`moonbitlang/x`、`moonbit-community/flate`、`moonbitlang/async` 在 `moon.mod` 中固定版本；
-`moonbitlang/core` 由 MoonBit 工具链提供。x/flate/async 以独立 mooncakes 包解析，
-core 随工具链分发；本仓库没有 vendor 任何依赖源码，各项目的许可证原文见上表仓库及其
+`moonbitlang/x`、`moonbitlang/async` 在 `moon.mod` 中固定版本；
+`moonbitlang/core` 由 MoonBit 工具链提供。x/async 以独立 mooncakes 包解析，
+core 随工具链分发（含 `@compress/flate` 与 `@compress/zlib`）；本仓库没有 vendor 任何依赖源码，各项目的许可证原文见上表仓库及其
 发行物。
 
 `moonbitlang/core` 自带 `NOTICE`，其中包含 IDEA、V8/fdlibm、Go `math/big`、musl、

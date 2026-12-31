@@ -30,6 +30,15 @@ a released version when that version is published to mooncakes.io.
   `make_direct_key_signature` test helper with an optional `key_expiry`
   fixture parameter.
 
+### Changed
+
+- Removed the deprecated `moonbit-community/flate@0.9.0` runtime
+  dependency. The `compress` package now uses the SDK's
+  `moonbitlang/core/compress/flate` and `moonbitlang/core/compress/zlib`
+  APIs directly; `moon.mod` and `THIRD-PARTY-NOTICES.md` are updated.
+  Raw DEFLATE/ZLIB decompression and both capped variants keep the same
+  hard output ceilings.
+
 ## [0.4.1] - 2026-12-30
 
 ### Fixed

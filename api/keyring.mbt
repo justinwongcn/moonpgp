@@ -105,8 +105,17 @@ fn key_packet_verify_usable_at(
   }
   for c in key.subkeys {
     if c.key.key_id().equal(packet.key_id()) {
-      return !subkey_revoked_at(c.revocation, key.primary, c.key, now) &&
-        component_usable(c.key, Some(c.binding), FLAG_SIGN_OR_CERTIFY, now)
+      if subkey_revoked_at(c.revocation, key.primary, c.key, now) ||
+        !component_usable(c.key, Some(c.binding), FLAG_SIGN_OR_CERTIFY, now) {
+        return false
+      }
+      // GnuPG's verification-key lookup skips a signing subkey without a
+      // valid embedded Primary Key Binding; keep KeyRing aligned with
+      // can_verify / verify_signature_packet (gpg default).
+      let crossed = subkey_cross_certified(c.binding, key.primary, c.key) catch {
+        _ => false
+      }
+      return crossed
     }
   }
   false

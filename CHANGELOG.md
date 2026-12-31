@@ -9,6 +9,27 @@ a released version when that version is published to mooncakes.io.
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-30
+
+### Fixed
+
+- KeyRing verification lookup (`find_verification_key`) now rejects a
+  signing subkey whose binding lacks a valid embedded Primary Key
+  Binding (cross-certification), matching `can_verify`,
+  `verify_signature_packet` and GnuPG's default
+  `--require-cross-certification` behavior. Malformed embedded
+  signatures are treated as uncrossed.
+- Key expiration selection now follows GnuPG's `merge_selfsigs_main`
+  precedence: a Direct Key signature with a nonzero Key Expiration Time
+  wins; otherwise the latest valid User ID self-signature that declares
+  a nonzero Key Expiration Time supplies the key lifetime. Revoked or
+  already-expired UID self-signatures do not contribute. This fixes
+  multi-UID certificates whose non-primary UID carries an expiry
+  declaration and direct-vs-UID precedence conflicts.
+- Added differential tests for both behaviors and extended the private
+  `make_direct_key_signature` test helper with an optional `key_expiry`
+  fixture parameter.
+
 ## [0.4.1] - 2026-12-30
 
 ### Fixed

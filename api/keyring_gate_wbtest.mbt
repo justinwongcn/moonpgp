@@ -216,3 +216,28 @@ test "ring lookups refuse every component of an expired primary" {
     )
   }
 }
+
+///|
+/// A signing subkey without its embedded Primary Key Binding cannot be
+/// a verification key: GnuPG's verification-key lookup skips a subkey
+/// whose backsig is missing (and --require-cross-certification is the
+/// gpg default), matching can_verify / verify_signature_packet here.
+test "ring verification lookup refuses an uncrossed signing subkey" {
+  let key = generate_ed25519_v6_key_with_signing_subkey("NR <nr@example.com>")
+  let signing_sub_id = key.subkeys[1].secret.public.key_id()
+  let now = @primitives.unix_now()
+  let intact_ring = KeyRing::new()
+  intact_ring.add_public(key.to_public())
+  assert_true(
+    intact_ring.find_verification_key(signing_sub_id, now~) is Some(_),
+  )
+  let stripped : PrivateKey = {
+    ..key,
+    subkeys: key.subkeys.map(fn(c) {
+      { ..c, binding: strip_embedded_signatures(c.binding), }
+    }),
+  }
+  let ring = KeyRing::new()
+  ring.add_public(stripped.to_public())
+  assert_true(ring.find_verification_key(signing_sub_id, now~) is None)
+}

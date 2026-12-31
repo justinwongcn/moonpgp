@@ -393,6 +393,7 @@ fn make_direct_key_signature(
   secret_packet : @packet.SecretKeyPacket,
   pub_packet : @packet.PublicKeyPacket,
   now : Int32,
+  key_expiry~ : Int64 = 0L,
 ) -> @packet.SignaturePacket raise {
   guard pub_packet.version() >= 6 else {
     @error.fail("api: direct key signatures are a v6 construct")
@@ -403,6 +404,11 @@ fn make_direct_key_signature(
     ..preferred_subpackets(true),
     issuer_fingerprint_subpacket(pub_packet),
   ]
+  let hashed = if key_expiry != 0L {
+    hashed_with_key_expiration(hashed, key_expiry, now)
+  } else {
+    hashed
+  }
   let sig : @packet.SignaturePacket = {
     version: 6,
     sig_type: @packet.DirectSignature,

@@ -198,23 +198,60 @@ fn component_usable(
 }
 
 ///|
-/// True when the primary key expired at `now`, per the Key Expiration
-/// Time or Signature Expiration Time of its governing certification (or,
-/// failing that, its Direct Key signature). The signature-expiry half
-/// means an expired self-signature binds the whole certificate: every
-/// subkey and the signing/verification paths consult `is_expired`. A
-/// signature that declares a lifetime but lacks the RFC-required
-/// Creation Time also counts as expired. Subkey expiry is judged
-/// separately inside `can_encrypt`/`can_verify`.
+/// The signature that supplies the primary key's Key Expiration Time,
+/// following GnuPG's merge_selfsigs_main precedence: a Direct Key
+/// signature with a nonzero Key Expiration Time wins; otherwise the
+/// latest valid User ID self-signature that declares a nonzero Key
+/// Expiration Time. Revoked or already-expired UID self-signatures do
+/// not contribute. Returns None when no valid self-signature declares a
+/// key lifetime.
+fn key_expiration_signature_at(
+  self : PublicKey,
+  now : Int64,
+) -> @packet.SignaturePacket? {
+  match self.direct_signature {
+    Some(d) => if d.key_expiration_time() != 0 { return Some(d) }
+    None => ()
+  }
+  let mut best : @packet.SignaturePacket? = None
+  for b in self.user_ids {
+    if user_id_binding_revoked(b, self.primary, now) ||
+      sig_expired_at(b.self_signature, now) ||
+      b.self_signature.key_expiration_time() == 0 {
+      continue
+    }
+    best = match best {
+      None => Some(b.self_signature)
+      Some(cur) =>
+        if signature_is_newer(b.self_signature, cur) {
+          Some(b.self_signature)
+        } else {
+          Some(cur)
+        }
+    }
+  }
+  best
+}
+
+///|
+/// True when the primary key expired at `now`. Key expiration follows
+/// GnuPG's rule (Direct Key signature with a nonzero Key Expiration Time
+/// first, else the latest valid UID self-signature with one); an expired
+/// governing self-signature (or Direct Key signature) still binds the
+/// whole certificate, and a signature that declares a lifetime without
+/// the RFC-required Creation Time also counts as expired. Subkey expiry
+/// is judged separately inside `can_encrypt`/`can_verify`.
 pub fn PublicKey::is_expired(self : PublicKey, now : Int64) -> Bool {
   let self_sig = self.self_signature_at(now)
-  if packet_expired_at(self.primary, Some(self_sig), now) ||
-    sig_expired_at(self_sig, now) {
+  if sig_expired_at(self_sig, now) {
     return true
   }
   match self.direct_signature {
-    Some(d) =>
-      packet_expired_at(self.primary, Some(d), now) || sig_expired_at(d, now)
+    Some(d) => if sig_expired_at(d, now) { return true }
+    None => ()
+  }
+  match key_expiration_signature_at(self, now) {
+    Some(sig) => packet_expired_at(self.primary, Some(sig), now)
     None => false
   }
 }
